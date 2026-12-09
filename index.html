@@ -38,7 +38,7 @@
     padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:linear-gradient(#000a,#0000)}
   #topbar button{padding:8px 14px;font-size:13px;background:#0008}
   #yawText{font-size:12px;color:#fffa;font-variant-numeric:tabular-nums}
-  #hint{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 170px);
+  #hint{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 125px);
     text-align:center;font-size:15px;text-shadow:0 1px 4px #000;line-height:1.5}
   #bottom{position:absolute;left:0;right:0;bottom:0;padding:0 16px calc(env(safe-area-inset-bottom) + 14px);
     background:linear-gradient(#0000,#000c 30%)}
@@ -51,22 +51,24 @@
   #needle{position:absolute;top:10px;bottom:10px;width:3px;margin-left:-1.5px;background:var(--accent);
     border-radius:2px;box-shadow:0 0 8px var(--accent);display:none}
   #capture.mirror #gauge{transform:scaleX(-1)}
-  #capActions{display:flex;justify-content:center;margin-top:6px}
 
-  /* result */
-  #result{flex-direction:column;align-items:center;overflow-y:auto;
-    padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);gap:10px}
-  #out{display:block;width:min(100%, calc((100dvh - 250px) * .75));height:auto;border-radius:6px;
+  /* result：上に絵、下に操作パネル（パネルは常に全部見える） */
+  #result{flex-direction:column;padding-top:env(safe-area-inset-top)}
+  #outWrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:10px 12px 6px}
+  #out{display:block;max-width:100%;max-height:100%;width:auto;height:auto;border-radius:6px;
     box-shadow:0 10px 40px #000a;touch-action:manipulation}
-  .tip{margin:0;font-size:12px;color:var(--muted)}
-  .chips{display:flex;gap:6px;overflow-x:auto;max-width:100%;padding:2px}
-  .chips button{flex:none;padding:8px 12px;font-size:13px}
+  #panel{flex:none;display:flex;flex-direction:column;gap:8px;padding:6px 12px calc(env(safe-area-inset-bottom) + 12px);
+    background:var(--panel);border-top:1px solid var(--line);border-radius:16px 16px 0 0}
+  .tip{margin:0;font-size:11px;color:var(--muted);text-align:center}
+  #likeRow{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
+  #likeRow input{flex:1;min-width:0;accent-color:var(--accent);height:28px}
+  .chipRow{display:flex;align-items:center;gap:8px;min-width:0}
+  .chipRow > span{flex:none;font-size:11px;color:var(--muted);width:2.4em}
+  .chips{display:flex;flex-wrap:wrap;gap:5px;min-width:0;flex:1}
+  .chips button{flex:none;padding:6px 10px;font-size:12.5px;background:var(--bg)}
   .chips button.on{background:var(--fg);color:var(--bg)}
-  .chips[hidden]{display:none}
-  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
-  #likeRow{display:flex;align-items:center;gap:10px;width:min(100%,420px);font-size:13px;color:var(--muted)}
-  #likeRow input{flex:1;accent-color:var(--accent);height:32px}
-  #likeRow[hidden]{display:none}
+  #actions{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px;margin-top:2px}
+  #actions button{padding:12px 4px;font-size:15px;white-space:nowrap}
   #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000a;font-size:15px}
   #busy.on{display:flex}
 </style>
@@ -86,10 +88,8 @@
     </g>
   </svg>
   <h1>Cubism<span>Camera</span></h1>
-  <p>スマホを相手の顔に向けて、相手にゆっくり首を左右に回してもらいます。<br>いろいろな角度の顔を自動で撮り、1枚の絵に組み直します。</p>
   <button id="btnStart" class="primary">はじめる</button>
-  <div id="status">モデルを読み込み中…</div>
-  <p style="font-size:11px">撮った画像は端末の中だけで処理されます。</p>
+  <div id="status"></div>
 </section>
 
 <section id="capture" class="screen">
@@ -99,30 +99,27 @@
     <div id="flash"></div>
   </div>
   <div id="topbar">
-    <button id="btnFlip">カメラ切替</button>
+    <button id="btnFlip">自撮りカメラにする</button>
     <span id="yawText"></span>
   </div>
   <div id="hint"></div>
   <div id="bottom">
     <div id="gauge"><div class="track"></div><div id="needle"></div></div>
-    <div id="capActions"><button id="btnGenerate" disabled>この枚数で作る</button></div>
   </div>
 </section>
 
 <section id="result" class="screen">
-  <canvas id="out" width="1080" height="1440"></canvas>
-  <p class="tip" id="tip"></p>
-  <label id="likeRow"><span>ピカソ</span><input id="like" type="range" min="0" max="100" value="60"><span>本人</span></label>
-  <div id="comps" class="chips"></div>
-  <div id="styles" class="chips"></div>
-  <div class="row">
-    <button id="btnMode">表現：ピカソ</button>
-    <button id="btnSplit" hidden>分割：多角形</button>
-    <button id="btnShuffle">再構成</button>
-  </div>
-  <div class="row">
-    <button id="btnRetake">撮り直す</button>
-    <button id="btnSave" class="primary">保存</button>
+  <div id="outWrap"><canvas id="out" width="1080" height="1440"></canvas></div>
+  <div id="panel">
+    <p class="tip">目・口・髪・顔の面をタップすると変わります</p>
+    <label id="likeRow"><span>ピカソ</span><input id="like" type="range" min="0" max="100" value="60"><span>本人</span></label>
+    <div class="chipRow"><span>構図</span><div id="comps" class="chips"></div></div>
+    <div class="chipRow"><span>配色</span><div id="styles" class="chips"></div></div>
+    <div id="actions">
+      <button id="btnRetake">撮り直す</button>
+      <button id="btnShuffle">再構成</button>
+      <button id="btnSave" class="primary">保存</button>
+    </div>
   </div>
 </section>
 
@@ -156,30 +153,13 @@ const BROW_R = [70,63,105,66,107];
 const LIPS = [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
 const NOSE_LINE = [168,6,197,195,5,4,1,19,94,2];
 const NOSE = [...NOSE_LINE,98,327,129,358,48,278];
-const FEATS = ['nose','eyeL','eyeR','mouth'];
-const FEAT_IDX = { nose:NOSE, eyeL:[...EYE_L,...BROW_L], eyeR:[...EYE_R,...BROW_R], mouth:LIPS };
-const FEAT_R = { nose:1.7, eyeL:1.35, eyeR:1.35, mouth:1.35 };   // 領域の広さ
-const FEAT_SC = { nose:1.12, eyeL:1.1, eyeR:1.1, mouth:1.05 };  // 少し誇張
-
-/* ---------- スタイル ---------- */
-const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
-const STYLES = {
-  analytic:{ name:'分析的', ink:'#1a130d', bg:'#3b2f22',
-    pal:['#1f1812','#4a3a2a','#7a6243','#a88a5c','#cdb88a','#e8dcb8'].map(hex) },
-  synthetic:{ name:'総合的', ink:'#141414', bg:'#e6d6ad', fn:'synthetic' },
-  blue:{ name:'青の時代', ink:'#08101a', bg:'#1b2c40',
-    pal:['#0a1420','#17304a','#2c5272','#56809e','#9ab8cb','#dfe9ee'].map(hex) },
-  rose:{ name:'ばら色の時代', ink:'#2a1516', bg:'#6b3f3c',
-    pal:['#2e1a1c','#5e3335','#94574f','#c88a74','#e8bba0','#f7e6d6'].map(hex) },
-  photo:{ name:'写真', ink:'#111111', bg:'#222222', fn:'photo' },
-};
 
 /* ---------- 状態 ---------- */
 const S = {
   landmarker:null, stream:null, facing:'environment', running:false, lastVT:-1, yaw:null,
   slots: SLOTS.map(() => ({ cap:null, count:0 })),
-  caps:[], styleKey:'analytic', split:'voronoi', seed:1, L:null, styled:{},
-  mode:'picasso', palKey:'vivid', G:null, P:null, segmenter:null, like:0.6, compPref:'auto',
+  caps:[], seed:1,
+  palKey:'vivid', G:null, P:null, segmenter:null, like:0.6, compPref:'auto',
 };
 
 /* ---------- ユーティリティ ---------- */
@@ -208,7 +188,7 @@ async function loadModel(){
   catch(e){ console.warn('GPU delegate failed, fallback to CPU', e); return await FaceLandmarker.createFromOptions(fs, opts('CPU')); }
 }
 const modelReady = loadModel()
-  .then(l => { S.landmarker = l; $('#status').textContent = '準備OK'; })
+  .then(l => { S.landmarker = l; })
   .catch(e => { console.error(e); $('#status').textContent = 'モデルの読み込みに失敗しました：' + e.message; throw e; });
 // 部位分けモデルは撮影中に裏で読み込む（失敗しても髪型が簡略になるだけ）
 const segReady = modelReady
@@ -241,9 +221,6 @@ function refreshSlots(){
     slotEls[i].classList.toggle('done', !!s.cap);
     slotEls[i].style.backgroundImage = s.cap ? `url(${s.cap.thumb})` : '';
   });
-  const n = S.slots.filter(s => s.cap).length;
-  $('#btnGenerate').disabled = n < 2;
-  $('#btnGenerate').textContent = `この${n}枚で作る`;
 }
 
 /* ---------- 検出ループ ---------- */
@@ -339,7 +316,6 @@ function capture(i, lm, yaw){
 /* ---------- 生成：準備 ---------- */
 function prepareCaps(){
   S.caps = S.slots.filter(s => s.cap).map(s => s.cap).sort((a,b) => a.yaw - b.yaw);
-  S.styled = {};
   for(const cap of S.caps){
     const top = cap.lm[10], chin = cap.lm[152];
     const ang = Math.atan2(chin.y - top.y, chin.x - top.x) * 180 / Math.PI;
@@ -349,136 +325,6 @@ function prepareCaps(){
       .translate(-(top.x + chin.x)/2, -(top.y + chin.y)/2);
   }
   computeGeometry();
-}
-
-function stylize(cap, st){
-  const c = document.createElement('canvas'); c.width = cap.canvas.width; c.height = cap.canvas.height;
-  const ctx = c.getContext('2d'); ctx.drawImage(cap.canvas, 0, 0);
-  const img = ctx.getImageData(0, 0, c.width, c.height), d = img.data;
-  // 輝度の 2% / 98% 点でコントラストを伸ばす
-  const hist = new Uint32Array(256); let total = 0;
-  for(let i=0;i<d.length;i+=16){ hist[(d[i]*77 + d[i+1]*150 + d[i+2]*29) >> 8]++; total++; }
-  let acc=0, lo=0, hi=255;
-  for(let v=0; v<256; v++){ acc += hist[v]; if(acc < total*0.02) lo = v; if(acc < total*0.98) hi = v; }
-  const span = Math.max(1, hi - lo);
-  const norm = v => Math.max(0, Math.min(255, (v - lo) * 255 / span));
-  for(let i=0;i<d.length;i+=4){
-    const r=d[i], g=d[i+1], b=d[i+2];
-    if(st.pal){
-      const L = norm((r*77 + g*150 + b*29) >> 8) / 256;
-      const c2 = st.pal[Math.min(st.pal.length-1, Math.floor(L * st.pal.length))];
-      d[i]=c2[0]; d[i+1]=c2[1]; d[i+2]=c2[2];
-    } else if(st.fn === 'synthetic'){
-      const gray = (r+g+b)/3;
-      for(let k=0;k<3;k++){ const v = norm(gray + (d[i+k]-gray)*1.9); d[i+k] = Math.round(v/127.5)*127.5; }
-    } else {
-      for(let k=0;k<3;k++){ d[i+k] = Math.round(norm(d[i+k])/42.5)*42.5; }
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  return c;
-}
-function styledImages(){
-  const st = STYLES[S.styleKey];
-  return S.caps.map((cap,i) => S.styled[S.styleKey+i] ??= stylize(cap, st));
-}
-
-/* ---------- 生成：レイアウト ---------- */
-function buildLayout(){
-  const rng = mulberry32(S.seed), R = () => rng();
-  const caps = S.caps, n = caps.length;
-  let bi = 0; caps.forEach((c,i) => { if(Math.abs(c.yaw) < Math.abs(caps[bi].yaw)) bi = i; });
-  const B = caps[bi].lm.map(p => tp(caps[bi].M, p));
-
-  const feat = {};
-  for(const g of FEATS){
-    const pts = FEAT_IDX[g].map(i => B[i]), c = centroid(pts);
-    feat[g] = { pts, c, r: Math.max(...pts.map(p => dist(p,c))) * FEAT_R[g] };
-  }
-  const oval = OVAL.map(i => B[i]);
-  const ovalC = centroid(oval);
-  let ox0=1e9,oy0=1e9,ox1=-1e9,oy1=-1e9;
-  for(const p of oval){ ox0=Math.min(ox0,p.x); oy0=Math.min(oy0,p.y); ox1=Math.max(ox1,p.x); oy1=Math.max(oy1,p.y); }
-  const ow = ox1-ox0, oh = oy1-oy0;
-
-  // 種点：顔のパーツ周りは細かく、外側は粗く
-  const pts = [];
-  for(const g of FEATS){
-    const f = feat[g];
-    for(let k=0;k<5;k++){ const p = f.pts[Math.floor(R()*f.pts.length)]; pts.push({ x:p.x + (R()-.5)*f.r*.6, y:p.y + (R()-.5)*f.r*.6 }); }
-  }
-  for(let k=0, tries=0; k<22 && tries<500; tries++){
-    const p = { x:ox0 + R()*ow, y:oy0 + R()*oh };
-    if(inPoly(p, oval)){ pts.push(p); k++; }
-  }
-  for(let k=0;k<14;k++) pts.push({ x:ovalC.x + (R()-.5)*ow*1.9, y:ovalC.y + (R()-.5)*oh*1.7 - oh*.1 });
-  for(let k=0;k<16;k++) pts.push({ x:R()*OW, y:R()*OH });
-  for(const [x,y] of [[0,0],[OW,0],[0,OH],[OW,OH],[OW/2,0],[OW/2,OH],[0,OH/2],[OW,OH/2]]) pts.push({x,y});
-  const P = pts.map(p => [Math.max(0,Math.min(OW,p.x)), Math.max(0,Math.min(OH,p.y))]);
-
-  const del = Delaunay.from(P);
-  const polys = [];
-  if(S.split === 'voronoi'){
-    const vor = del.voronoi([0,0,OW,OH]);
-    for(let i=0;i<P.length;i++){ const cp = vor.cellPolygon(i); if(cp) polys.push(cp.slice(0,-1).map(([x,y]) => ({x,y}))); }
-  } else {
-    const t = del.triangles;
-    for(let i=0;i<t.length;i+=3) polys.push([t[i],t[i+1],t[i+2]].map(k => ({ x:P[k][0], y:P[k][1] })));
-  }
-
-  const groupOf = p => {
-    for(const g of FEATS) if(dist(p, feat[g].c) < feat[g].r) return g;
-    if(inPoly(p, oval)) return p.x < feat.nose.c.x ? 'faceA' : 'faceB';
-    return 'bg';
-  };
-
-  // グループごとの視点の割り当て（＝ピカソ的な組み合わせ）
-  const ext = [0, n-1];
-  const pickNot = ex => { let c, t=0; do { c = Math.floor(R()*n); } while(ex.includes(c) && t++ < 20); return c; };
-  const gc = {};
-  gc.nose = ext[Math.floor(R()*2)];                     // 鼻は横顔から
-  if(R() < .5){ gc.faceA = bi; gc.faceB = R() < .5 ? 0 : n-1; }
-  else { gc.faceA = 0; gc.faceB = n-1; }
-  if(R() < .5) [gc.faceA, gc.faceB] = [gc.faceB, gc.faceA];
-  gc.eyeL = pickNot([gc.nose]);
-  gc.eyeR = pickNot([gc.eyeL]);
-  gc.mouth = pickNot([gc.nose]);
-
-  const jit = {};
-  for(const g of [...FEATS,'faceA','faceB']){
-    jit[g] = { rot:(R()-.5)*(g.startsWith('face') ? 6 : 10), sc:(FEAT_SC[g] || 1) * (1 + (R()-.5)*.1),
-               sx:(R()-.5)*(g.startsWith('face') ? 40 : 16), sy:(R()-.5)*(g.startsWith('face') ? 30 : 12) };
-  }
-
-  const cells = polys.map(poly => {
-    const c = centroid(poly), group = groupOf(c);
-    const dev = group === 'bg' ? Math.floor(R()*n) : (R() < .18 ? Math.floor(R()*n) : null);
-    return { poly, c, group, dev, tint:{ ang:R()*Math.PI*2, a1:R()*.2, a2:.05 + R()*.25 } };
-  });
-
-  S.L = { cells, feat, oval, ovalC, gc, jit, mcache:{}, base:bi };
-}
-
-function cellCap(cell){ return cell.dev ?? S.L.gc[cell.group]; }
-
-function matrixFor(group, ci){
-  const L = S.L, key = group + ':' + ci;
-  if(L.mcache[key]) return L.mcache[key];
-  const cap = S.caps[ci];
-  let M;
-  if(group === 'bg') M = cap.M;
-  else {
-    const j = L.jit[group];
-    let cx = L.ovalC.x, cy = L.ovalC.y, dx = 0, dy = 0;
-    if(FEATS.includes(group)){
-      cx = L.feat[group].c.x; cy = L.feat[group].c.y;
-      const cc = centroid(FEAT_IDX[group].map(i => tp(cap.M, cap.lm[i])));
-      dx = cx - cc.x; dy = cy - cc.y;     // その視点のパーツを基準位置に重ねる
-    }
-    M = new DOMMatrix().translate(j.sx, j.sy).translate(cx, cy).rotate(j.rot).scale(j.sc)
-      .translate(-cx, -cy).translate(dx, dy).multiply(cap.M);
-  }
-  return L.mcache[key] = M;
 }
 
 /* ---------- 描画 ---------- */
@@ -491,53 +337,6 @@ function grainPattern(ctx){
     g.putImageData(im,0,0);
   }
   return ctx.createPattern(grain, 'repeat');
-}
-
-function polyPath(ctx, poly){ ctx.beginPath(); poly.forEach((p,k) => k ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y)); ctx.closePath(); }
-
-function render(){
-  const ctx = out.getContext('2d'), st = STYLES[S.styleKey], imgs = styledImages(), L = S.L;
-  ctx.setTransform(1,0,0,1,0,0);
-  ctx.fillStyle = st.bg; ctx.fillRect(0,0,OW,OH);
-
-  for(const cell of L.cells){
-    const ci = cellCap(cell);
-    ctx.save();
-    polyPath(ctx, cell.poly); ctx.clip();
-    ctx.setTransform(matrixFor(cell.group, ci));
-    ctx.drawImage(imgs[ci], 0, 0);
-    ctx.setTransform(1,0,0,1,0,0);
-    // 面ごとの陰影（分析的キュビスムの切子面）
-    let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
-    for(const p of cell.poly){ x0=Math.min(x0,p.x); y0=Math.min(y0,p.y); x1=Math.max(x1,p.x); y1=Math.max(y1,p.y); }
-    const h = Math.hypot(x1-x0, y1-y0)/2, cx=(x0+x1)/2, cy=(y0+y1)/2;
-    const ux = Math.cos(cell.tint.ang)*h, uy = Math.sin(cell.tint.ang)*h;
-    const gr = ctx.createLinearGradient(cx-ux, cy-uy, cx+ux, cy+uy);
-    gr.addColorStop(0, `rgba(255,255,255,${cell.tint.a1})`);
-    gr.addColorStop(1, `rgba(0,0,0,${cell.tint.a2})`);
-    ctx.fillStyle = gr; ctx.fillRect(x0, y0, x1-x0, y1-y0);
-    ctx.restore();
-  }
-
-  // 面の輪郭
-  ctx.strokeStyle = st.ink; ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.globalAlpha = .85;
-  for(const cell of L.cells){ polyPath(ctx, cell.poly); ctx.stroke(); }
-
-  // パーツの線（それぞれの視点のまま描く）
-  ctx.globalAlpha = .9; ctx.lineWidth = 5; ctx.lineCap = 'round';
-  const line = (g, idx, close) => {
-    const ci = L.gc[g], M = matrixFor(g, ci), lm = S.caps[ci].lm;
-    ctx.beginPath(); idx.forEach((i,k) => { const p = tp(M, lm[i]); k ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y); });
-    if(close) ctx.closePath(); ctx.stroke();
-  };
-  line('eyeL', EYE_L, true); line('eyeL', BROW_L, false);
-  line('eyeR', EYE_R, true); line('eyeR', BROW_R, false);
-  line('mouth', LIPS, true);
-  line('nose', NOSE_LINE, false);
-  ctx.globalAlpha = 1;
-
-  // 紙のざらつき
-  ctx.globalAlpha = .07; ctx.fillStyle = grainPattern(ctx); ctx.fillRect(0,0,OW,OH); ctx.globalAlpha = 1;
 }
 
 /* =====================================================================
@@ -553,10 +352,10 @@ const PAL = {
   primary:{ name:'原色', ink:'#0f0f0f', bg:['#e23b2e','#1f4e9c','#f2c230','#f7f3ea','#151515'],
     face:['#f7f3ea','#e4dccb','#f2c230','#dcaa1c'], hair:['#151515','#1f4e9c','#e23b2e'],
     cloth:'#1f4e9c', stripe:'#f7f3ea', lips:'#e23b2e', iris:['#1f4e9c','#151515'], white:'#ffffff', cheek:'#e23b2e' },
-  analytic:{ name:'分析的', ink:'#1a130d', bg:['#4a3a2a','#7a6243','#a88a5c','#cdb88a','#2b2118'],
+  analytic:{ name:'セピア', ink:'#1a130d', bg:['#4a3a2a','#7a6243','#a88a5c','#cdb88a','#2b2118'],
     face:['#d9c08f','#bfa271','#8c6f4a','#6f5639'], hair:['#2b2118','#4a3a2a'],
     cloth:'#5c4a35', stripe:'#cdb88a', lips:'#8a4a32', iris:['#2b2118'], white:'#e8dcb8', cheek:'#a86a4a' },
-  blue:{ name:'青の時代', ink:'#08101a', bg:['#17304a','#2c5272','#56809e','#9ab8cb','#0a1420'],
+  blue:{ name:'青', ink:'#08101a', bg:['#17304a','#2c5272','#56809e','#9ab8cb','#0a1420'],
     face:['#9ab8cb','#7fa2b8','#56809e','#44708f'], hair:['#0a1420','#17304a'],
     cloth:'#17304a', stripe:'#9ab8cb', lips:'#3e6c8f', iris:['#0a1420'], white:'#dfe9ee', cheek:'#7fa2b8' },
 };
@@ -773,7 +572,7 @@ function zones(side){
 }
 
 /* ---------- 構図と細部のバリエーション ---------- */
-const COMPS = { auto:'おまかせ', split:'横顔', double:'二つの顔', planes:'色面', float:'ばらばら' };
+const COMPS = { split:'横顔', double:'二つの顔', planes:'色面', float:'ばらばら' };
 const BG_TYPES = ['voronoi','bands','rays','grid','arcs'];
 const circlePts = (c, rx, ry, n = 28) => Array.from({ length:n }, (_,i) => ({ x:c.x + Math.cos(i/n*Math.PI*2)*rx, y:c.y + Math.sin(i/n*Math.PI*2)*ry }));
 
@@ -816,7 +615,7 @@ function buildPicasso(){
   const rng = mulberry32(S.seed ^ 0x5bd1e995), R = () => rng();
   const n = S.caps.length, pick = () => Math.floor(R()*n), G = S.G, any = a => a[Math.floor(R()*a.length)];
   let eL = pick(), eR = pick(); for(let t=0; n>1 && eR === eL && t<20; t++) eR = pick();
-  const comp = S.compPref === 'auto' ? any(['split','double','planes','float']) : S.compPref;
+  const comp = S.compPref === 'auto' ? any(Object.keys(COMPS)) : S.compPref;
   const side = R() < .5 ? 1 : -1;
   S.P = {
     comp, side, nose:any(['profile','front']),
@@ -1411,29 +1210,22 @@ function drawFreeBase(ctx, comp, pal, rr, H, Lk, A, fc){
 }
 
 /* ---------- 結果画面 ---------- */
-const draw = () => S.mode === 'picasso' ? renderPicasso() : render();
-const relayout = () => S.mode === 'picasso' ? buildPicasso() : buildLayout();
+const draw = () => renderPicasso();
 function buildStyleChips(){
   const box = $('#styles'); box.innerHTML = '';
-  const pic = S.mode === 'picasso', set = pic ? PAL : STYLES, cur = pic ? S.palKey : S.styleKey;
-  for(const [k, st] of Object.entries(set)){
-    const b = document.createElement('button'); b.textContent = st.name; b.classList.toggle('on', k === cur);
-    b.onclick = () => withBusy(() => { if(pic) S.palKey = k; else S.styleKey = k; buildStyleChips(); draw(); });
+  for(const [k, st] of Object.entries(PAL)){
+    const b = document.createElement('button'); b.textContent = st.name; b.classList.toggle('on', k === S.palKey);
+    b.onclick = () => withBusy(() => { S.palKey = k; buildStyleChips(); draw(); });
     box.appendChild(b);
   }
-  const cb = $('#comps'); cb.innerHTML = ''; cb.hidden = !pic;
+  const cb = $('#comps'); cb.innerHTML = '';
   for(const [k, name] of Object.entries(COMPS)){
     const b = document.createElement('button');
-    b.textContent = k === 'auto' ? name : name + (S.P && S.P.comp === k && S.compPref === 'auto' ? ' ●' : '');
-    b.classList.toggle('on', k === S.compPref);
+    b.textContent = name;
+    b.classList.toggle('on', !!S.P && k === S.P.comp);
     b.onclick = () => withBusy(() => { S.compPref = k; buildPicasso(); buildStyleChips(); draw(); });
     cb.appendChild(b);
   }
-  $('#btnMode').textContent = '表現：' + (pic ? 'ピカソ' : 'コラージュ');
-  $('#btnSplit').hidden = pic;
-  $('#likeRow').hidden = !pic;
-  $('#tip').textContent = pic ? '目・口・顔・髪・面をタップすると変わります（鼻で横顔の向きが反転）'
-                              : '面をタップすると、その部分の視点が入れ替わります';
 }
 function withBusy(fn){
   $('#busy').classList.add('on');
@@ -1450,21 +1242,22 @@ async function goResult(){
     prepareCaps();
     S.seed = (Math.random()*2**31) | 0;
     const keys = Object.keys(PAL); S.palKey = keys[Math.floor(Math.random()*keys.length)];   // 配色も毎回変える
-    buildPicasso(); buildLayout(); buildStyleChips(); draw();
+    S.compPref = 'auto'; buildPicasso(); S.compPref = S.P.comp;   // 撮るたびに構図はランダム
+    buildStyleChips(); draw();
   });
 }
 let likeRaf = 0;
 $('#like').addEventListener('input', e => {
   S.like = e.target.value / 100;
   cancelAnimationFrame(likeRaf);
-  likeRaf = requestAnimationFrame(() => S.mode === 'picasso' && S.P && renderPicasso());
+  likeRaf = requestAnimationFrame(() => S.P && renderPicasso());
 });
 
 out.addEventListener('click', e => {
   const r = out.getBoundingClientRect();
   const p = { x:(e.clientX - r.left) * OW / r.width, y:(e.clientY - r.top) * OH / r.height };
   const n = S.caps.length;
-  if(S.mode === 'picasso'){
+  {
     if(!S.P?.hits) return;
     const P = S.P;
     const lp = P.Finv ? (q => ({ x:q.x, y:q.y }))(P.Finv.transformPoint(new DOMPoint(p.x, p.y))) : p;   // 人物の座標へ
@@ -1481,21 +1274,9 @@ out.addEventListener('click', e => {
     renderPicasso();
     return;
   }
-  if(!S.L) return;
-  const cell = S.L.cells.find(c => inPoly(p, c.poly));
-  if(!cell) return;
-  if(cell.group === 'bg' || cell.dev != null) cell.dev = (cellCap(cell) + 1) % n;
-  else S.L.gc[cell.group] = (S.L.gc[cell.group] + 1) % n;   // パーツ／顔半分ごと視点を回す
-  render();
 });
 
-$('#btnShuffle').onclick = () => withBusy(() => { S.seed = (Math.random()*2**31) | 0; relayout(); buildStyleChips(); draw(); });
-$('#btnMode').onclick = () => withBusy(() => { S.mode = S.mode === 'picasso' ? 'collage' : 'picasso'; buildStyleChips(); draw(); });
-$('#btnSplit').onclick = () => withBusy(() => {
-  S.split = S.split === 'voronoi' ? 'tri' : 'voronoi';
-  $('#btnSplit').textContent = '分割：' + (S.split === 'voronoi' ? '多角形' : '三角形');
-  buildLayout(); render();
-});
+$('#btnShuffle').onclick = () => withBusy(() => { S.seed = (Math.random()*2**31) | 0; buildPicasso(); buildStyleChips(); draw(); });
 $('#btnSave').onclick = () => {
   out.toBlob(async blob => {
     const d = new Date(), z = v => String(v).padStart(2,'0');
@@ -1513,7 +1294,7 @@ $('#btnSave').onclick = () => {
 /* ---------- 撮影開始 ---------- */
 async function beginCapture(){
   S.slots.forEach(s => { s.cap = null; s.count = 0; });
-  S.caps = []; S.styled = {}; S.L = null; S.yaw = null;
+  S.caps = []; S.yaw = null;
   refreshSlots();
   showScreen('capture');
   setHint('カメラを起動中…');
@@ -1532,9 +1313,10 @@ $('#btnStart').onclick = async () => {
   } finally { $('#btnStart').disabled = false; }
 };
 $('#btnRetake').onclick = () => beginCapture().catch(e => { console.error(e); setHint('カメラを起動できませんでした'); });
-$('#btnGenerate').onclick = goResult;
+const flipLabel = () => { $('#btnFlip').textContent = S.facing === 'environment' ? '自撮りカメラにする' : '外側カメラにする'; };
 $('#btnFlip').onclick = async () => {
   S.facing = S.facing === 'environment' ? 'user' : 'environment';
+  flipLabel();
   S.yaw = null;
   try { await startCamera(); } catch(e){ console.error(e); }
 };
