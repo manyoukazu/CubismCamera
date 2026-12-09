@@ -63,6 +63,9 @@
   .chips button{flex:none;padding:8px 12px;font-size:13px}
   .chips button.on{background:var(--fg);color:var(--bg)}
   .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  #likeRow{display:flex;align-items:center;gap:10px;width:min(100%,420px);font-size:13px;color:var(--muted)}
+  #likeRow input{flex:1;accent-color:var(--accent);height:32px}
+  #likeRow[hidden]{display:none}
   #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000a;font-size:15px}
   #busy.on{display:flex}
 </style>
@@ -108,6 +111,7 @@
 <section id="result" class="screen">
   <canvas id="out" width="1080" height="1440"></canvas>
   <p class="tip" id="tip"></p>
+  <label id="likeRow"><span>ピカソ</span><input id="like" type="range" min="0" max="100" value="60"><span>本人</span></label>
   <div id="styles" class="chips"></div>
   <div class="row">
     <button id="btnMode">表現：ピカソ</button>
@@ -123,7 +127,7 @@
 <div id="busy">組み立て中…</div>
 
 <script type="module">
-import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+import { FaceLandmarker, FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 import { Delaunay } from "https://cdn.jsdelivr.net/npm/d3-delaunay@6.0.4/+esm";
 
 const $ = s => document.querySelector(s);
@@ -138,6 +142,8 @@ const MIN_FACE_W = 0.14;                    // 顔幅（画面比）の下限
 const GAUGE_RANGE = 60;
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+// 髪・顔の肌・服・小物（メガネ等）を塗り分けるモデル
+const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
 
 /* ---------- ランドマーク番号（MediaPipe Face Mesh） ---------- */
 const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
@@ -171,7 +177,7 @@ const S = {
   landmarker:null, stream:null, facing:'environment', running:false, lastVT:-1, yaw:null,
   slots: SLOTS.map(() => ({ cap:null, count:0 })),
   caps:[], styleKey:'analytic', split:'voronoi', seed:1, L:null, styled:{},
-  mode:'picasso', palKey:'vivid', G:null, P:null,
+  mode:'picasso', palKey:'vivid', G:null, P:null, segmenter:null, like:0.6,
 };
 
 /* ---------- ユーティリティ ---------- */
@@ -191,8 +197,9 @@ function showScreen(id){ document.querySelectorAll('.screen').forEach(s => s.cla
 const setHint = t => { $('#hint').textContent = t; };
 
 /* ---------- モデル読み込み ---------- */
+let FS;
 async function loadModel(){
-  const fs = await FilesetResolver.forVisionTasks(WASM);
+  const fs = FS = await FilesetResolver.forVisionTasks(WASM);
   const opts = delegate => ({ baseOptions:{ modelAssetPath:MODEL, delegate }, runningMode:'VIDEO', numFaces:1,
     outputFacialTransformationMatrixes:true, outputFaceBlendshapes:false });
   try { return await FaceLandmarker.createFromOptions(fs, opts('GPU')); }
@@ -201,6 +208,12 @@ async function loadModel(){
 const modelReady = loadModel()
   .then(l => { S.landmarker = l; $('#status').textContent = '準備OK'; })
   .catch(e => { console.error(e); $('#status').textContent = 'モデルの読み込みに失敗しました：' + e.message; throw e; });
+// 部位分けモデルは撮影中に裏で読み込む（失敗しても髪型が簡略になるだけ）
+const segReady = modelReady
+  .then(() => ImageSegmenter.createFromOptions(FS, { baseOptions:{ modelAssetPath:SEG_MODEL, delegate:'CPU' },
+    runningMode:'IMAGE', outputCategoryMask:true, outputConfidenceMasks:false }))
+  .then(s => { S.segmenter = s; })
+  .catch(e => console.warn('segmenter unavailable', e));
 
 /* ---------- カメラ ---------- */
 function stopCamera(){ if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; } }
@@ -548,6 +561,7 @@ const PAL = {
 // 顔の中心線（額 → 鼻 → 唇 → あご）
 const MIDLINE = [10,151,9,8,168,6,197,195,5,4,1,19,94,2,164,0,13,14,17,18,200,199,175,152];
 const LIPS_INNER = [78,191,80,81,82,13,312,311,310,415,308];
+const MOUTH_INNER = [...LIPS_INNER, 324,318,402,317,14,87,178,88,95];
 
 const hexRgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
 function shade(h, t){   // t>0 で白に、t<0 で黒に寄せる
@@ -582,6 +596,165 @@ function computeGeometry(){
     eyeC:{ eyeL:centroid(eyeLoop('eyeL')), eyeR:centroid(eyeLoop('eyeR')) },
     eyeW:{ eyeL:bbox(eyeLoop('eyeL')).w, eyeR:bbox(eyeLoop('eyeR')).w },
     mouthC:centroid(LIPS.map(i => B[i])), mouthW:bbox(LIPS.map(i => B[i])).w };
+  try { analyzeBase(b); } catch(e){ console.warn('analyzeBase failed', e); }
+}
+
+/* ---------- 正面写真の解析：本人の色・髪型・メガネ・陰影 ---------- */
+const toHex = rgb => '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2,'0')).join('');
+const mixHex = (a, b, t) => { const A = hexRgb(a), Bc = hexRgb(b); return toHex(A.map((v,i) => v + (Bc[i]-v)*t)); };
+const lumHex = h => { const [r,g,b] = hexRgb(h); return r*.299 + g*.587 + b*.114; };
+
+function avgColor(list, sat = 1.2){
+  if(list.length < 8) return null;
+  list.sort((a,b) => a[3] - b[3]);
+  const lo = Math.floor(list.length*.2), hi = Math.ceil(list.length*.8);
+  let r=0,g=0,b=0,n=0;
+  for(let i=lo;i<hi;i++){ r+=list[i][0]; g+=list[i][1]; b+=list[i][2]; n++; }
+  r/=n; g/=n; b/=n;
+  const gray = (r+g+b)/3;
+  return toHex([gray+(r-gray)*sat, gray+(g-gray)*sat, gray+(b-gray)*sat]);
+}
+function boxBlur(a, w, h, passes){
+  let src = a, dst = new Float32Array(a.length);
+  for(let p=0;p<passes;p++){
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+      let s=0, n=0;
+      for(let dy=-1;dy<=1;dy++){ const yy=y+dy; if(yy<0||yy>=h) continue;
+        for(let dx=-1;dx<=1;dx++){ const xx=x+dx; if(xx<0||xx>=w) continue; s+=src[yy*w+xx]; n++; } }
+      dst[y*w+x] = s/n;
+    }
+    [src, dst] = [dst, src];
+  }
+  return src;
+}
+/* 小さなマスク（0〜1）を出力座標の2値シルエットに変換 */
+function maskToShape(a, w, h, M){
+  const mc = document.createElement('canvas'); mc.width = w; mc.height = h;
+  const mg = mc.getContext('2d'), im = mg.createImageData(w, h);
+  for(let i=0;i<a.length;i++){ im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=255; im.data[i*4+3]=a[i]*255; }
+  mg.putImageData(im, 0, 0);
+  const c = document.createElement('canvas'); c.width = OW; c.height = OH;
+  const g = c.getContext('2d', { willReadFrequently:true });
+  g.imageSmoothingEnabled = true; g.setTransform(M); g.drawImage(mc, 0, 0); g.setTransform(1,0,0,1,0,0);
+  const o = g.getImageData(0, 0, OW, OH), d = o.data;
+  let count = 0, x0 = OW, y0 = OH, x1 = 0, y1 = 0;
+  for(let i=3;i<d.length;i+=4){
+    const on = d[i] > 127; d[i] = on ? 255 : 0;
+    if(on){ count++; const q = (i-3)/4, x = q % OW, y = (q / OW) | 0; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+  }
+  g.putImageData(o, 0, 0);
+  return count > 400 ? { canvas:c, box:{ x0, y0, x1, y1, w:x1-x0, h:y1-y0 },
+    alpha:(x,y) => (x<0||y<0||x>=OW||y>=OH) ? 0 : d[((y|0)*OW + (x|0))*4 + 3] } : null;
+}
+
+function analyzeBase(b){
+  const sw = 320, k = sw / b.canvas.width, sh = Math.round(b.canvas.height * k);
+  const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+  const sg = sc.getContext('2d', { willReadFrequently:true }); sg.drawImage(b.canvas, 0, 0, sw, sh);
+  const px = sg.getImageData(0, 0, sw, sh).data;
+
+  // 部位分け（0:背景 1:髪 2:体の肌 3:顔の肌 4:服 5:小物）
+  let cls = null;
+  if(S.segmenter){
+    try {
+      const r = S.segmenter.segment(b.canvas), m = r.categoryMask;
+      const arr = new Uint8Array(m.getAsUint8Array()), mw = m.width, mh = m.height;
+      r.close?.();
+      cls = (x,y) => arr[Math.min(mh-1, Math.floor(y*mh/sh))*mw + Math.min(mw-1, Math.floor(x*mw/sw))];
+    } catch(e){ console.warn('segment failed', e); }
+  }
+
+  const L = i => ({ x:b.lm[i].x*k, y:b.lm[i].y*k });
+  const oval = OVAL.map(L), ob = bbox(oval), lips = LIPS.map(L);
+  const fhS = dist(L(10), L(152)), fwS = ob.w;
+  const top = L(10), chin = L(152);
+  const S_ = { skin:[], hair:[], cloth:[], bg:[], lips:[], iris:[] };
+  const hairA = new Float32Array(sw*sh), accA = new Float32Array(sw*sh), skinA = new Float32Array(sw*sh);
+  const skinLum = [], inFace = new Uint8Array(sw*sh);
+  const irisC = [468, 473].filter(i => b.lm[i]).map(L), irisR = fwS * .035;
+
+  for(let y=0;y<sh;y++) for(let x=0;x<sw;x++){
+    const i = y*sw + x, r = px[i*4], g = px[i*4+1], bl = px[i*4+2], lum = r*.299 + g*.587 + bl*.114;
+    const p = { x, y }, c = cls ? cls(x,y) : -1, rec = [r,g,bl,lum];
+    const inOval = x >= ob.x0 && x <= ob.x1 && y >= ob.y0 && y <= ob.y1 && inPoly(p, oval);
+    if(inOval && (c === 3 || c === -1)){ inFace[i] = 1; skinLum.push(lum); S_.skin.push(rec); }
+    if(c === 1){ hairA[i] = 1; S_.hair.push(rec); }
+    if(inOval || (c === 3 && dist(p, { x:(ob.x0+ob.x1)/2, y:(ob.y0+ob.y1)/2 }) < fhS*.9)) skinA[i] = 1;
+    if(c === 4) S_.cloth.push(rec);
+    if(c === 0) S_.bg.push(rec);
+    if(c === 5 && dist(p, { x:(ob.x0+ob.x1)/2, y:(ob.y0+ob.y1)/2 }) < fhS*.9) accA[i] = 1;
+    if(inOval && inPoly(p, lips)) S_.lips.push(rec);
+    if(irisC.some(ic => dist(p, ic) < irisR)) S_.iris.push(rec);
+    // 部位分けが無いときの代わり
+    if(!cls){
+      if(Math.abs(x - top.x) < fwS*.15 && y > top.y - fhS*.28 && y < top.y - fhS*.08) S_.hair.push(rec);
+      if(Math.abs(x - chin.x) < fwS*.35 && y > chin.y + fhS*.45 && y < chin.y + fhS*.75) S_.cloth.push(rec);
+    }
+  }
+  // 瞳は暗い側だけ使う
+  S_.iris.sort((a,b) => a[3]-b[3]); S_.iris = S_.iris.slice(0, Math.max(8, S_.iris.length >> 1));
+
+  const skin = avgColor(S_.skin, 1.15) || '#d9a988';
+  S.G.photo = {
+    skin, hair: avgColor(S_.hair, 1.2) || '#2a221c', cloth: avgColor(S_.cloth, 1.35) || '#3a4a6a',
+    bg: avgColor(S_.bg, 1.3) || '#8a8a8a', lips: avgColor(S_.lips, 1.5) || '#c0504a', iris: avgColor(S_.iris, 1.4) || '#3a2a20',
+  };
+
+  // 陰影：顔の中で暗い3割を「影の面」にする
+  skinLum.sort((a,b) => a-b);
+  const thr = skinLum.length ? skinLum[Math.floor(skinLum.length*.3)] : 0;
+  const shadeA = new Float32Array(sw*sh);
+  for(let i=0;i<sw*sh;i++) if(inFace[i]){ const lum = px[i*4]*.299 + px[i*4+1]*.587 + px[i*4+2]*.114; if(lum < thr) shadeA[i] = 1; }
+
+  const M = b.M.scale(1/k);
+  S.G.shadeShape = maskToShape(boxBlur(shadeA, sw, sh, 2), sw, sh, M);
+  S.G.hairShape = cls ? maskToShape(boxBlur(hairA, sw, sh, 2), sw, sh, M) : null;
+  S.G.accShape = cls ? maskToShape(boxBlur(accA, sw, sh, 1), sw, sh, M) : null;
+  S.G.skinShape = cls ? maskToShape(boxBlur(skinA, sw, sh, 2), sw, sh, M) : null;   // 額・耳まで含めた頭の形
+}
+
+/* 本人の色とパレットを「似せ度」で混ぜる */
+function colorsFor(pal, L){
+  const ph = S.G.photo;
+  if(!ph || L <= 0) return pal;
+  // 中間で混ぜると濁るので、部位ごとに「本人の色に切り替わる区間」をずらす
+  const ramp = (a, b) => Math.max(0, Math.min(1, (L - a) / (b - a)));
+  const m = (a, b, t) => mixHex(a, b, t);
+  const sk = ph.skin;
+  const faceP = [sk, mixHex(sk,'#000000',.1), mixHex(sk,'#000000',.2), mixHex(sk,'#000000',.3)];
+  const tA = ramp(.15, .5), tB = ramp(.55, .9);
+  return { ...pal,
+    face: pal.face.map((c,i) => m(c, faceP[i], i < 2 ? tA : tB)),
+    hair: pal.hair.map(c => m(c, ph.hair, ramp(0, .45))),
+    cloth: m(pal.cloth, ph.cloth, ramp(.1, .6)), lips: m(pal.lips, ph.lips, ramp(.2, .7)),
+    iris: pal.iris.map(c => m(c, ph.iris, ramp(0, .5))),
+    cheek: m(pal.cheek, mixHex(ph.lips, sk, .35), ramp(.3, .8)), bg: pal.bg.map(c => m(c, ph.bg, L*.25)) };
+}
+
+/* シルエット（2値キャンバス）を塗る：輪郭線 → 色 → 筆のタッチ */
+const TMP = [];
+function tmp(i){
+  if(!TMP[i]){ TMP[i] = document.createElement('canvas'); TMP[i].width = OW; TMP[i].height = OH; }
+  const g = TMP[i].getContext('2d');
+  g.setTransform(1,0,0,1,0,0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.clearRect(0,0,OW,OH);
+  return g;
+}
+function paintShape(ctx, shape, color, inkCol, ow, rng, extra){
+  const t = tmp(0);
+  t.drawImage(shape.canvas, 0, 0); t.globalCompositeOperation = 'source-in'; t.fillStyle = inkCol; t.fillRect(0,0,OW,OH);
+  for(let a=0; a<12; a++) ctx.drawImage(TMP[0], Math.cos(a*Math.PI/6)*ow, Math.sin(a*Math.PI/6)*ow);
+  const u = tmp(1);
+  u.drawImage(shape.canvas, 0, 0); u.globalCompositeOperation = 'source-in'; u.fillStyle = color; u.fillRect(0,0,OW,OH);
+  u.globalCompositeOperation = 'source-atop';
+  brush(u, shape.box, color, rng);
+  if(extra) extra(u);
+  ctx.drawImage(TMP[1], 0, 0);
+}
+function hatch(ctx, color){
+  const p = document.createElement('canvas'); p.width = p.height = 18;
+  const g = p.getContext('2d'); g.strokeStyle = color; g.lineWidth = 3; g.lineCap = 'square';
+  g.beginPath(); g.moveTo(-2, 20); g.lineTo(20, -2); g.stroke();
+  return ctx.createPattern(p, 'repeat');
 }
 const profPts = side => S.G.prof.map(p => ({ x:p.x0 + side*p.d, y:p.y }));
 function halfOval(side){  // 額(10) → あご(152) を side 側の輪郭で
@@ -701,7 +874,9 @@ function partTransform(capIdx, idx, target, k, rot){
 }
 
 function renderPicasso(){
-  const ctx = out.getContext('2d'), pal = PAL[S.palKey], P = S.P, G = S.G, B = G.B;
+  const ctx = out.getContext('2d'), P = S.P, G = S.G, B = G.B;
+  const Lk = S.like, A = 1 - Lk;                 // 似せ度（0=ピカソ寄り, 1=本人寄り）
+  const pal = colorsFor(PAL[S.palKey], Lk);
   const rr = k => mulberry32((S.seed * 31 + k) | 0);
   const hits = []; P.hits = hits;
   ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha = 1;
@@ -725,30 +900,46 @@ function renderPicasso(){
   ink(ctx, [neck[0],neck[3]], false, 6, pal.ink, rr(201)); ink(ctx, [neck[1],neck[2]], false, 6, pal.ink, rr(202));
   const y0 = chin + fh*.27;
   const body = [{x:mx-fw*.3,y:y0},{x:mx+fw*.3,y:y0},{x:mx+fw*1.15,y:y0+fh*.18},{x:mx+fw*1.6,y:OH+20},{x:mx-fw*1.6,y:OH+20},{x:mx-fw*1.15,y:y0+fh*.18}];
-  paint(ctx, body, pal.cloth, rr(210), P.stripes ? 'stripe' : 'plain', pal.stripe);
+  paint(ctx, body, pal.cloth, rr(210), P.stripes && Lk < .7 ? 'stripe' : 'plain', pal.stripe);
   ink(ctx, body, true, 7, pal.ink, rr(211));
   hits.push({ kind:'body', test:p => inPoly(p, body) });
 
-  // 3. 髪
-  const hc = G.c, hair = [];
-  G.oval.forEach((p,i) => {
-    if(p.y > hc.y + fh*.32) return;
-    const ky = p.y < hc.y ? 1.4 : 1.12, kx = 1.2, w = rr(300+i)();
-    hair.push({ x:hc.x + (p.x-hc.x)*kx*(0.97 + w*.08), y:hc.y + (p.y-hc.y)*ky*(0.97 + w*.06) });
-  });
-  const hairCol = pal.hair[P.hairIdx % pal.hair.length];
-  paint(ctx, hair, hairCol, rr(320), 'plain');
-  ctx.save(); polyPathP(ctx, hair); ctx.clip();
-  for(let t=.2; t<1; t+=.16){
-    const strand = G.oval.filter(p => p.y < hc.y).map(p => ({ x:hc.x + (p.x-hc.x)*(1 + .2*t), y:hc.y + (p.y-hc.y)*(1 + .4*t) }));
-    if(strand.length > 2) ink(ctx, strand, false, 3, shade(hairCol, hairCol === pal.ink ? .35 : -.4), rr(330 + t*100));
+  // 3. 髪：本人の髪型（部位分けのシルエット）。無ければ簡略形
+  const hc = G.c, hairCol = pal.hair[P.hairIdx % pal.hair.length];
+  const strandCol = shade(hairCol, lumHex(hairCol) < 70 ? .3 : -.35);
+  const strands = g => {
+    for(let t=.1; t<1.8; t+=.15){
+      const s = G.oval.filter(p => p.y < hc.y + fh*.15).map(p => ({ x:hc.x + (p.x-hc.x)*(.85 + .3*t), y:hc.y + (p.y-hc.y)*(.85 + .5*t) }));
+      if(s.length > 2) ink(g, s, false, 3, strandCol, rr(330 + t*100));
+    }
+  };
+  if(G.hairShape){
+    paintShape(ctx, G.hairShape, hairCol, pal.ink, 6, rr(320), strands);
+    hits.push({ kind:'hair', test:p => G.hairShape.alpha(p.x, p.y) > 0 });
+  } else {
+    const hair = [];
+    G.oval.forEach((p,i) => {
+      if(p.y > hc.y + fh*.32) return;
+      const ky = p.y < hc.y ? 1.4 : 1.12, kx = 1.2, w = rr(300+i)();
+      hair.push({ x:hc.x + (p.x-hc.x)*kx*(0.97 + w*.08), y:hc.y + (p.y-hc.y)*ky*(0.97 + w*.06) });
+    });
+    paint(ctx, hair, hairCol, rr(320), 'plain');
+    ctx.save(); polyPathP(ctx, hair); ctx.clip(); strands(ctx); ctx.restore();
+    ink(ctx, hair, true, 7, pal.ink, rr(340));
+    hits.push({ kind:'hair', test:p => inPoly(p, hair) });
   }
-  ctx.restore();
-  ink(ctx, hair, true, 7, pal.ink, rr(340));
-  hits.push({ kind:'hair', test:p => inPoly(p, hair) });
 
   // 4. 顔：正面側と横顔側を別の色で塗り、斜めの面で切る
   const Z = zones(P.side);
+  // 額・耳まで含めた頭の形を、中心線で左右の色に分けて先に塗る
+  if(G.skinShape){
+    paintShape(ctx, G.skinShape, fA, pal.ink, 6, rr(390));
+    ctx.save();
+    const mx0 = B[10].x;
+    ctx.beginPath(); P.side > 0 ? ctx.rect(mx0, 0, OW - mx0, OH) : ctx.rect(0, 0, mx0, OH); ctx.clip();
+    paintShape(ctx, G.skinShape, fB, 'rgba(0,0,0,0)', 0, rr(391));
+    ctx.restore();
+  }
   const fillZone = (zone, main, alt, seed) => {
     paint(ctx, zone, main, rr(seed), 'plain');
     ctx.save(); polyPathP(ctx, zone); ctx.clip();
@@ -763,6 +954,23 @@ function renderPicasso(){
   fillZone(Z.frontZone, fB, fB2, 400);
   fillZone(Z.profZone, fA, fA2, 410);
   hits.push({ kind:'face', test:p => inPoly(p, Z.frontZone) || inPoly(p, Z.profZone) });
+
+  // 本人の陰影：顔の暗い部分を、斜線のハッチングで描く
+  if(G.shadeShape){
+    const u = tmp(1);
+    u.drawImage(G.shadeShape.canvas, 0, 0);
+    u.globalCompositeOperation = 'source-in'; u.fillStyle = 'rgba(40,25,20,.16)'; u.fillRect(0,0,OW,OH);
+    u.globalCompositeOperation = 'source-atop'; u.globalAlpha = .6; u.fillStyle = hatch(u, pal.ink); u.fillRect(0,0,OW,OH);
+    ctx.save(); polyPathP(ctx, G.oval); ctx.clip();
+    ctx.globalAlpha = .25 + .6*Lk; ctx.drawImage(TMP[1], 0, 0);
+    ctx.restore();
+  }
+  // 前髪・ひげなど、顔にかかる髪
+  if(G.hairShape){
+    ctx.save(); polyPathP(ctx, G.oval); ctx.clip();
+    paintShape(ctx, G.hairShape, hairCol, pal.ink, 5, rr(321), strands);
+    ctx.restore();
+  }
 
   // 頬
   if(P.cheek){
@@ -793,9 +1001,9 @@ function renderPicasso(){
   for(const g of ['eyeL','eyeR']){
     const ci = P.cap[g], c = S.caps[ci], loop = g === 'eyeL' ? EYE_L : EYE_R, brow = g === 'eyeL' ? BROW_L : BROW_R;
     const raw = loop.map(i => tp(c.M, c.lm[i])), rw = Math.max(1, bbox(raw).w);
-    const k = P.eyeK[g] * Math.min(1.8, Math.max(1, G.eyeW[g]*.8 / rw));
-    const tgt = { x:G.eyeC[g].x + P.eyeDx[g], y:G.eyeC[g].y + P.eyeDy[g] };
-    const f = partTransform(ci, loop, tgt, k, (rr(450 + (g === 'eyeL' ? 0 : 1))() - .5) * 14);
+    const k = (1 + (P.eyeK[g]-1)*(.25 + .75*A)) * Math.min(1.8, Math.max(1, G.eyeW[g]*.8 / rw));
+    const tgt = { x:G.eyeC[g].x + P.eyeDx[g]*A, y:G.eyeC[g].y + P.eyeDy[g]*A };
+    const f = partTransform(ci, loop, tgt, k, (rr(450 + (g === 'eyeL' ? 0 : 1))() - .5) * 14 * A);
     const eye = loop.map(i => f(tp(c.M, c.lm[i])));
     const ew = bbox(eye).w, irisI = g === 'eyeL' ? 473 : 468;
     const ip = c.lm[irisI] ? f(tp(c.M, c.lm[irisI])) : centroid(eye);
@@ -824,14 +1032,35 @@ function renderPicasso(){
   {
     const ci = P.cap.mouth, c = S.caps[ci];
     const raw = LIPS.map(i => tp(c.M, c.lm[i])), rw = Math.max(1, bbox(raw).w);
-    const k = P.mouthK * Math.min(1.5, Math.max(.85, G.mouthW / rw));
-    const tgt = { x:G.mouthC.x + P.mouthDx, y:G.mouthC.y };
-    const f = partTransform(ci, LIPS, tgt, k, P.mouthRot);
+    const k = (1 + (P.mouthK-1)*A) * Math.min(1.5, Math.max(.85, G.mouthW / rw));
+    const tgt = { x:G.mouthC.x + P.mouthDx*A, y:G.mouthC.y };
+    const f = partTransform(ci, LIPS, tgt, k, P.mouthRot*A);
     const lips = LIPS.map(i => f(tp(c.M, c.lm[i])));
     ctx.save(); polyPathP(ctx, lips); ctx.fillStyle = pal.lips; ctx.fill(); ctx.restore();
     ink(ctx, lips, true, 6, pal.ink, rr(480));
-    ink(ctx, LIPS_INNER.map(i => f(tp(c.M, c.lm[i]))), false, 6, pal.ink, rr(481));
+    // 口が開いていれば歯を描く（笑顔は本人らしさが強く出る）
+    const open = dist(c.lm[13], c.lm[14]) > dist(c.lm[61], c.lm[291]) * .08;
+    if(open){
+      const inner = MOUTH_INNER.map(i => f(tp(c.M, c.lm[i])));
+      ctx.save(); polyPathP(ctx, inner); ctx.fillStyle = pal.white; ctx.fill(); ctx.clip();
+      const ib = bbox(inner); ctx.strokeStyle = pal.ink; ctx.lineWidth = 3; ctx.globalAlpha = .6;
+      for(let x = ib.x0 + ib.w/8; x < ib.x1; x += ib.w/8){ ctx.beginPath(); ctx.moveTo(x, ib.y0); ctx.lineTo(x, ib.y1); ctx.stroke(); }
+      ctx.restore();
+      ink(ctx, inner, true, 5, pal.ink, rr(482));
+    } else {
+      ink(ctx, LIPS_INNER.map(i => f(tp(c.M, c.lm[i]))), false, 6, pal.ink, rr(481));
+    }
     hits.push({ kind:'mouth', test:p => dist(p, tgt) < bbox(lips).w*.6 });
+  }
+
+  // 7. メガネなどの小物：輪郭線だけで描く
+  if(G.accShape){
+    const t = tmp(0);
+    t.drawImage(G.accShape.canvas, 0, 0); t.globalCompositeOperation = 'source-in'; t.fillStyle = pal.ink; t.fillRect(0,0,OW,OH);
+    const u = tmp(1);
+    for(let a=0; a<12; a++) u.drawImage(TMP[0], Math.cos(a*Math.PI/6)*6, Math.sin(a*Math.PI/6)*6);
+    u.globalCompositeOperation = 'destination-out'; u.drawImage(G.accShape.canvas, 0, 0);
+    ctx.drawImage(TMP[1], 0, 0);
   }
 
   // 紙のざらつき
@@ -851,6 +1080,7 @@ function buildStyleChips(){
   }
   $('#btnMode').textContent = '表現：' + (pic ? 'ピカソ' : 'コラージュ');
   $('#btnSplit').hidden = pic;
+  $('#likeRow').hidden = !pic;
   $('#tip').textContent = pic ? '目・口・顔・髪・背景をタップすると変わります（鼻先で横顔の向きが反転）'
                               : '面をタップすると、その部分の視点が入れ替わります';
 }
@@ -858,16 +1088,25 @@ function withBusy(fn){
   $('#busy').classList.add('on');
   setTimeout(() => { try { fn(); } finally { $('#busy').classList.remove('on'); } }, 30);
 }
-function goResult(){
+async function goResult(){
   if(!S.running) return;
   S.running = false; stopCamera();
   showScreen('result');
+  $('#busy').classList.add('on');
+  // 部位分けモデルの読み込みがまだなら少し待つ（最大15秒）
+  await Promise.race([segReady, new Promise(r => setTimeout(r, 15000))]);
   withBusy(() => {
     prepareCaps();
     S.seed = (Math.random()*2**31) | 0;
     buildPicasso(); buildLayout(); buildStyleChips(); draw();
   });
 }
+let likeRaf = 0;
+$('#like').addEventListener('input', e => {
+  S.like = e.target.value / 100;
+  cancelAnimationFrame(likeRaf);
+  likeRaf = requestAnimationFrame(() => S.mode === 'picasso' && S.P && renderPicasso());
+});
 
 out.addEventListener('click', e => {
   const r = out.getBoundingClientRect();
