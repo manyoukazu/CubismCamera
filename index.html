@@ -69,6 +69,18 @@
   .chips button.on{background:var(--fg);color:var(--bg)}
   #actions{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px;margin-top:2px}
   #actions button{padding:12px 4px;font-size:15px;white-space:nowrap}
+  /* 動くピカソ */
+  #outWrap{position:relative}
+  #liveBar{position:absolute;top:16px;right:20px;display:flex;gap:6px;align-items:center}
+  #liveBar button{padding:8px 14px;font-size:13px;background:#000b;border-color:#fff3}
+  #btnLive.on{background:var(--accent);color:#1b1408;border-color:var(--accent);font-weight:700}
+  #btnRec.rec{background:#c62828;border-color:#c62828}
+  #btnRec.ready{background:var(--fg);color:var(--bg)}
+  #liveMsg{position:absolute;top:60px;right:20px;font-size:12px;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
+  #liveVid{position:absolute;left:20px;bottom:14px;width:22%;max-width:120px;aspect-ratio:3/4;object-fit:cover;
+    border-radius:10px;border:2px solid var(--accent);background:#000;display:none;cursor:pointer}
+  #liveVid.on{display:block}
+  #liveVid.mirror{transform:scaleX(-1)}
   #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000a;font-size:15px}
   #busy.on{display:flex}
 </style>
@@ -109,7 +121,12 @@
 </section>
 
 <section id="result" class="screen">
-  <div id="outWrap"><canvas id="out" width="1080" height="1440"></canvas></div>
+  <div id="outWrap">
+    <canvas id="out" width="1080" height="1440"></canvas>
+    <div id="liveBar"><button id="btnRec" hidden>● 録画</button><button id="btnLive">▶ 動かす</button></div>
+    <div id="liveMsg"></div>
+    <video id="liveVid" playsinline muted autoplay title="タップでカメラ切り替え"></video>
+  </div>
   <div id="panel">
     <p class="tip">目・口・髪・顔の面をタップすると変わります</p>
     <label id="likeRow"><span>ピカソ</span><input id="like" type="range" min="0" max="100" value="60"><span>本人</span></label>
@@ -130,7 +147,7 @@ import { FaceLandmarker, FilesetResolver, ImageSegmenter } from "https://cdn.jsd
 import { Delaunay } from "https://cdn.jsdelivr.net/npm/d3-delaunay@6.0.4/+esm";
 
 const $ = s => document.querySelector(s);
-const video = $('#video'), overlay = $('#overlay'), out = $('#out');
+const video = $('#video'), overlay = $('#overlay'), out = $('#out'), liveVid = $('#liveVid');
 
 /* ---------- 設定 ---------- */
 const OW = 1080, OH = 1440;                 // 出力サイズ（3:4）
@@ -199,15 +216,16 @@ const segReady = modelReady
 
 /* ---------- カメラ ---------- */
 function stopCamera(){ if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; } }
-async function startCamera(){
+async function startCamera(v = video){
   stopCamera();
   S.stream = await navigator.mediaDevices.getUserMedia({ audio:false,
     video:{ facingMode:{ ideal:S.facing }, width:{ ideal:1280 }, height:{ ideal:960 } } });
-  video.srcObject = S.stream;
-  await video.play();
+  v.srcObject = S.stream;
+  await v.play();
   const mirror = S.facing === 'user';
   $('#stage').classList.toggle('mirror', mirror);
   $('#capture').classList.toggle('mirror', mirror);
+  liveVid.classList.toggle('mirror', mirror);
 }
 
 /* ---------- 撮影ゲージ ---------- */
@@ -316,15 +334,16 @@ function capture(i, lm, yaw){
 /* ---------- 生成：準備 ---------- */
 function prepareCaps(){
   S.caps = S.slots.filter(s => s.cap).map(s => s.cap).sort((a,b) => a.yaw - b.yaw);
-  for(const cap of S.caps){
-    const top = cap.lm[10], chin = cap.lm[152];
-    const ang = Math.atan2(chin.y - top.y, chin.x - top.x) * 180 / Math.PI;
-    const s = (OH * 0.38) / dist(top, chin);
-    cap.s = s;
-    cap.M = new DOMMatrix().translate(OW/2, OH*0.48).rotate(90 - ang).scale(s)
-      .translate(-(top.x + chin.x)/2, -(top.y + chin.y)/2);
-  }
+  for(const cap of S.caps) Object.assign(cap, capMatrix(cap.lm));
   computeGeometry();
+}
+/* 顔の点（ピクセル座標）を、額〜あごが縦にそろう出力座標へ写す行列 */
+function capMatrix(lm){
+  const top = lm[10], chin = lm[152];
+  const ang = Math.atan2(chin.y - top.y, chin.x - top.x) * 180 / Math.PI;
+  const s = (OH * 0.38) / dist(top, chin);
+  return { s, M:new DOMMatrix().translate(OW/2, OH*0.48).rotate(90 - ang).scale(s)
+    .translate(-(top.x + chin.x)/2, -(top.y + chin.y)/2) };
 }
 
 /* ---------- 描画 ---------- */
@@ -805,19 +824,35 @@ function halfPlane(c){
 }
 
 /* パーツを別の視点の写真から取り出し、基準位置に置く */
-function partTransform(capIdx, idx, target, k, rot){
-  const c = S.caps[capIdx], pts = idx.map(i => tp(c.M, c.lm[i])), cen = centroid(pts);
+function partFrom(pts, target, k, rot){
+  const cen = centroid(pts);
   const cs = Math.cos(rot*Math.PI/180), sn = Math.sin(rot*Math.PI/180);
   return p => { const x = (p.x-cen.x)*k, y = (p.y-cen.y)*k; return { x:target.x + x*cs - y*sn, y:target.y + x*sn + y*cs }; };
 }
+function partTransform(capIdx, idx, target, k, rot){
+  const c = S.caps[capIdx];
+  return partFrom(idx.map(i => tp(c.M, c.lm[i])), target, k, rot);
+}
 
+/* 描画は2段階：
+   renderPicasso … 重い部分を「背景・体・頭」の層に分けて描いて取っておく
+   renderLive    … 層を重ね（動くピカソでは体と頭を動かして）、目・眉・口（＋メガネ・紙の質感）を描く。毎フレームはこれだけ */
+function layerCtx(key){
+  if(!S[key]){ S[key] = document.createElement('canvas'); S[key].width = OW; S[key].height = OH; }
+  const g = S[key].getContext('2d');
+  g.setTransform(1,0,0,1,0,0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0,0,OW,OH);
+  return g;
+}
 function renderPicasso(){
-  const ctx = out.getContext('2d'), P = S.P, G = S.G;
+  const P = S.P, G = S.G;
   const Lk = S.like, A = 1 - Lk;                 // 似せ度（0=ピカソ寄り, 1=本人寄り）
   const pal = colorsFor(PAL[S.palKey], Lk);
   const rr = k => mulberry32((S.seed * 31 + k) | 0);
-  const hits = []; P.hits = hits;
-  ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  const hits = [];
+  const L = { bg:layerCtx('bgCv'), body:layerCtx('bodyCv'), head:layerCtx('headCv'), veil:layerCtx('veilCv') };
+  P.hasVeil = false;
+  const ctx = L.bg;
+  ctx.fillStyle = pal.bg[0]; ctx.fillRect(0,0,OW,OH);
 
   // 1. 背景：型ごとの色面と模様
   P.bg.forEach((b,i) => {
@@ -830,21 +865,77 @@ function renderPicasso(){
   const fr = P.frame, c = G.c;
   P.F = new DOMMatrix().translate(c.x + fr.dx, c.y + fr.dy).rotate(fr.rot).scale(fr.s).translate(-c.x, -c.y);
   P.Finv = P.F.inverse();
-  ctx.save(); ctx.setTransform(P.F);
-  drawFigure(ctx, P.comp, pal, rr, hits, Lk, A);
-  ctx.restore();
+  const layers = Object.values(L);
+  layers.forEach(g => { g.save(); g.setTransform(P.F); });
+  drawFigure(L, P.comp, pal, rr, hits, Lk, A);
+  layers.forEach(g => g.restore());
+  P.baseHits = hits; P.pal = pal;
 
+  // メガネなどの小物：輪郭線だけで描く（目より手前なので別に取っておく）
+  S.accCv = null;
+  if(G.accShape){
+    const t = tmp(0);
+    t.drawImage(G.accShape.canvas, 0, 0); t.globalCompositeOperation = 'source-in'; t.fillStyle = pal.ink; t.fillRect(0,0,OW,OH);
+    const u = tmp(1);
+    for(let a=0; a<12; a++) u.drawImage(TMP[0], Math.cos(a*Math.PI/6)*6, Math.sin(a*Math.PI/6)*6);
+    u.globalCompositeOperation = 'destination-out'; u.drawImage(G.accShape.canvas, 0, 0);
+    if(!S.accStore){ S.accStore = document.createElement('canvas'); S.accStore.width = OW; S.accStore.height = OH; }
+    const g = S.accStore.getContext('2d'); g.clearRect(0,0,OW,OH); g.drawImage(TMP[1], 0, 0);
+    S.accCv = S.accStore;
+  }
+  renderLive();
+}
+
+function renderLive(){
+  const P = S.P; if(!P?.pal) return;
+  const ctx = out.getContext('2d'), A = 1 - S.like;
+  const rr = k => mulberry32((S.seed * 31 + k) | 0);
+  const hits = P.baseHits.slice(); P.hits = hits;
+  const H = (kind, test, i) => hits.push({ kind, test, i, local:true });
+  const lv = S.liveOn ? S.live : null, T = motionTransforms(lv?.motion);
+  ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(S.bgCv, 0, 0);
+  ctx.setTransform(T.body); ctx.drawImage(S.bodyCv, 0, 0);
+  ctx.setTransform(T.head); ctx.drawImage(S.headCv, 0, 0);
+  if(P.hasVeil){   // 「色面」の半透明の面（掛け合わせ）
+    ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .28; ctx.drawImage(S.veilCv, 0, 0);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
+  ctx.save(); ctx.setTransform(T.parts);
+  drawParts(ctx, P.pal, rr, H, A, lv);
+  ctx.restore();
+  if(S.accCv){ ctx.setTransform(T.head.multiply(P.F)); ctx.drawImage(S.accCv, 0, 0); }
   // 紙のざらつき
   ctx.setTransform(1,0,0,1,0,0);
   ctx.globalAlpha = .08; ctx.fillStyle = grainPattern(ctx); ctx.fillRect(0,0,OW,OH); ctx.globalAlpha = 1;
 }
 
-/* 横向きの目（「<」の形） */
-function profileEye(ctx, cx, cy, w, side, pal, irisCol, rr){
-  const eye = [{ x:cx - side*w*.5, y:cy }, { x:cx + side*w*.5, y:cy - w*.34 }, { x:cx + side*w*.42, y:cy + w*.28 }];
+/* 体と頭の動き（画面座標の行列）。体は下を支点に揺れ、頭は首を支点に傾く。
+   目・口は頭の中で、横を向く・うなずく方向へずれる */
+function motionTransforms(mo){
+  const P = S.P, G = S.G, I = new DOMMatrix();
+  if(!mo) return { body:I, head:I, parts:P.F };
+  const B = G.B, sc = P.frame.s;
+  const neck = tp(P.F, { x:B[152].x, y:B[152].y + G.fh*.2 });
+  const breath = Math.sin(performance.now() / 1000 * 2.2) * .01;
+  const foot = { x:neck.x, y:OH + 300 };
+  const body = new DOMMatrix().translate(mo.dx*.4, mo.dy*.25)
+    .translate(foot.x, foot.y).rotate(mo.dx / OW * 14 + mo.roll*.15).scale(1, 1 + breath).translate(-foot.x, -foot.y);
+  const n2 = tp(body, neck);
+  const head = new DOMMatrix().translate(n2.x + mo.dx*.6, n2.y + mo.dy*.75 + mo.pitch*G.fh*sc*.3)
+    .rotate(mo.roll).translate(-neck.x, -neck.y);
+  const parts = head.multiply(P.F).translate(mo.yaw*G.fw*.9, mo.pitch*G.fh*.5);
+  return { body, head, parts };
+}
+
+/* 横向きの目（「<」の形）。open：まぶたの開き(0〜1)、gz：視線 */
+function profileEye(ctx, cx, cy, w, side, pal, irisCol, rr, open = 1, gz = { x:0, y:0 }){
+  const sq = p => ({ x:p.x, y:cy + (p.y - cy)*Math.max(.06, open) });
+  const eye = [{ x:cx - side*w*.5, y:cy }, { x:cx + side*w*.5, y:cy - w*.34 }, { x:cx + side*w*.42, y:cy + w*.28 }].map(sq);
+  const ix = cx + side*w*.18 + Math.max(-w*.2, Math.min(w*.2, gz.x*w*1.6)), iy = cy + Math.max(-w*.1, Math.min(w*.1, gz.y*w*1.6));
   ctx.save(); polyPathP(ctx, eye); ctx.fillStyle = pal.white; ctx.fill(); ctx.clip();
-  ctx.fillStyle = irisCol; ctx.beginPath(); ctx.arc(cx + side*w*.18, cy, w*.16, 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = pal.ink; ctx.beginPath(); ctx.arc(cx + side*w*.18, cy, w*.07, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = irisCol; ctx.beginPath(); ctx.arc(ix, iy, w*.16, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = pal.ink; ctx.beginPath(); ctx.arc(ix, iy, w*.07, 0, Math.PI*2); ctx.fill();
   ctx.restore();
   ink(ctx, eye, true, 6, pal.ink, rr);
   ink(ctx, [eye[0], eye[1]], false, 10, pal.ink, rr);
@@ -859,13 +950,12 @@ function frontNose(ctx, pal, rr, side){
   ctx.beginPath(); ctx.ellipse(B[2].x + side*fw*.025, B[2].y - fh*.012, fw*.025, fw*.014, 0, 0, Math.PI*2); ctx.fill();
 }
 
-function drawFigure(ctx, comp, pal, rr, hits, Lk, A){
+function drawFigure(L, comp, pal, rr, hits, Lk, A){
   const P = S.P, G = S.G, B = G.B, fw = G.fw, fh = G.fh, side = P.side;
+  let ctx = L.body;   // 首と服は「体」の層、そこから先は「頭」の層
   const H = (kind, test, i) => hits.push({ kind, test, i, local:true });
-  const blk = comp === 'float' ? P.blocks.list : null;   // 「ばらばら」では目・口を面の中心へ寄せる
-  const toward = (p, q) => q ? { x:p.x + (q.cx - p.x)*(.35 + .65*A), y:p.y + (q.cy - p.y)*(.35 + .65*A) } : p;
   const [fA, fA2, fB, fB2] = P.faceSwap ? [pal.face[2],pal.face[3],pal.face[0],pal.face[1]] : pal.face;
-  const irisCol = pal.iris[P.irisIdx % pal.iris.length];
+  P.eye2 = null;
 
   if(comp === 'split' || comp === 'double'){
     // 首と服
@@ -882,6 +972,7 @@ function drawFigure(ctx, comp, pal, rr, hits, Lk, A){
     }
     ink(ctx, body, true, 7, pal.ink, rr(211));
     H('body', p => inPoly(p, body));
+    ctx = L.head;
 
     // 2つめの頭（横顔）：「二つの顔」のときだけ
     let head2 = null, front2 = null;
@@ -1012,13 +1103,26 @@ function drawFigure(ctx, comp, pal, rr, hits, Lk, A){
       ink(ctx, head2, true, 7, pal.ink, rr(432));
       const ey = (G.eyeC.eyeL.y + G.eyeC.eyeR.y)/2;
       const fp = front2.reduce((a,b) => Math.abs(b.y - ey) < Math.abs(a.y - ey) ? b : a);
-      profileEye(ctx, fp.x - side*fw*.17, ey, fw*.2, side, pal, irisCol, rr(433));
+      P.eye2 = { x:fp.x - side*fw*.17, y:ey, w:fw*.2 };   // 横顔の目は drawParts で描く（まばたきさせるため）
       const lp = front2[MIDLINE.indexOf(13)];
       ink(ctx, [lp, { x:lp.x - side*fw*.13, y:lp.y + fh*.01 }], false, 6, pal.ink, rr(434));
       H('profile', p => inPoly(p, head2) && !inPoly(p, G.oval));
     }
 
-  } else drawFreeBase(ctx, comp, pal, rr, H, Lk, A, [fA, fA2, fB, fB2]);
+  } else drawFreeBase(L, comp, pal, rr, H, Lk, A, [fA, fA2, fB, fB2]);
+}
+
+/* 目・眉・口。lv（動くピカソの顔の状態）があれば、まばたき・視線・眉・口の形を反映する */
+function drawParts(ctx, pal, rr, H, A, lv){
+  const P = S.P, G = S.G, fw = G.fw, fh = G.fh, side = P.side;
+  const blk = P.comp === 'float' ? P.blocks.list : null;   // 「ばらばら」では目・口を面の中心へ寄せる
+  const toward = (p, q) => q ? { x:p.x + (q.cx - p.x)*(.35 + .65*A), y:p.y + (q.cy - p.y)*(.35 + .65*A) } : p;
+  const irisCol = pal.iris[P.irisIdx % pal.iris.length];
+  const clamp = (v, a) => Math.max(-a, Math.min(a, v));
+  const gz = lv ? lv.gaze : { x:0, y:0 };
+
+  // 「二つの顔」の横顔の目
+  if(P.eye2) profileEye(ctx, P.eye2.x, P.eye2.y, P.eye2.w, side, pal, irisCol, rr(433), lv ? Math.min(lv.open.eyeL, lv.open.eyeR) : 1, gz);
 
   // 目：左右で別の視点の写真から取り、形の型も変える
   for(const g of ['eyeL','eyeR']){
@@ -1029,15 +1133,18 @@ function drawFigure(ctx, comp, pal, rr, hits, Lk, A){
     const f = partTransform(ci, loop, tgt, k, (rr(450 + (g === 'eyeL' ? 0 : 1))() - .5) * 14 * A);
     const almond = loop.map(i => f(tp(cp.M, cp.lm[i])));
     const eb = bbox(almond), ec = centroid(almond), ew = eb.w, irisI = g === 'eyeL' ? 473 : 468;
+    const op = lv ? lv.open[g] : 1, lidY = ec.y + eb.h*.15;   // まぶたは少し下側に向かって閉じる
+    const sq = p => ({ x:p.x, y:lidY + (p.y - lidY)*Math.max(.06, op) });
     let style = P.eyeStyle;
     if(style === 'profile') style = g === P.profileEye ? 'profile' : 'almond';
     if(style === 'profile'){
-      profileEye(ctx, ec.x, ec.y, ew*1.1, side, pal, irisCol, rr(460));
+      profileEye(ctx, ec.x, ec.y, ew*1.1, side, pal, irisCol, rr(460), op, gz);
     } else {
-      const eye = style === 'round' ? circlePts(ec, ew*.48, Math.max(eb.h*1.1, ew*.36))
+      const eye = (style === 'round' ? circlePts(ec, ew*.48, Math.max(eb.h*1.1, ew*.36))
         : style === 'diamond' ? [{x:eb.x0-ew*.05,y:ec.y},{x:ec.x,y:ec.y-Math.max(eb.h*1.1, ew*.3)},{x:eb.x1+ew*.05,y:ec.y},{x:ec.x,y:ec.y+Math.max(eb.h*.9, ew*.24)}]
-        : almond;
-      const ip = cp.lm[irisI] ? f(tp(cp.M, cp.lm[irisI])) : ec;
+        : almond).map(sq);
+      const ip0 = cp.lm[irisI] ? f(tp(cp.M, cp.lm[irisI])) : ec;
+      const ip = { x:ip0.x + clamp(gz.x*ew*2.2, ew*.26), y:ip0.y + clamp(gz.y*ew*2.2, ew*.14) };
       const ir = ew * (style === 'round' ? .26 : .22);
       ctx.save(); polyPathP(ctx, eye); ctx.fillStyle = pal.white; ctx.fill(); ctx.clip();
       ctx.fillStyle = irisCol; ctx.beginPath(); ctx.arc(ip.x, ip.y, ir, 0, Math.PI*2); ctx.fill();
@@ -1056,20 +1163,22 @@ function drawFigure(ctx, comp, pal, rr, hits, Lk, A){
         }
       }
     }
-    const bf = partTransform(ci, loop, { x:tgt.x, y:tgt.y + ew*.04 }, k*.8, 0);
+    const browDy = lv ? -Math.max(-fh*.05, Math.min(fh*.12, lv.brow*fh*3)) : 0;   // 眉は大げさに動かす
+    const bf = partTransform(ci, loop, { x:tgt.x, y:tgt.y + ew*.04 + browDy }, k*.8, 0);
     ink(ctx, brow.map(i => bf(tp(cp.M, cp.lm[i]))), false, 12, pal.ink, rr(470));
     H(g, p => dist(p, ec) < ew*.7);
   }
 
-  // 口：さらに別の視点から。唇の形か、ひし形
+  // 口：さらに別の視点から。唇の形か、ひし形。動くピカソでは今の口の形を使う
   {
     const ci = P.cap.mouth, cp = S.caps[ci];
     const raw = LIPS.map(i => tp(cp.M, cp.lm[i])), rw = Math.max(1, bbox(raw).w);
     const k = (1 + (P.mouthK-1)*A) * Math.min(1.5, Math.max(.85, G.mouthW / rw));
     const tgt = toward({ x:G.mouthC.x + P.mouthDx*A, y:G.mouthC.y }, blk && blk[2]);
-    const f = partTransform(ci, LIPS, tgt, k, P.mouthRot*A);
-    const lips = LIPS.map(i => f(tp(cp.M, cp.lm[i]))), lb = bbox(lips);
-    const open = dist(cp.lm[13], cp.lm[14]) > dist(cp.lm[61], cp.lm[291]) * .08;
+    const src = lv?.mouth ? (i => lv.mouth[i]) : (i => tp(cp.M, cp.lm[i]));
+    const f = partFrom(LIPS.map(src), tgt, k, P.mouthRot*A);
+    const lips = LIPS.map(i => f(src(i))), lb = bbox(lips);
+    const open = dist(src(13), src(14)) > dist(src(61), src(291)) * .08;
     if(P.mouthStyle === 'rhombus'){
       const my = (lips[0].y + lips[10].y)/2, mcx = (lips[0].x + lips[10].x)/2;
       const rh = [lips[0], { x:mcx, y:lb.y0 - lb.h*.15 }, lips[10], { x:mcx, y:lb.y1 + lb.h*.15 }];
@@ -1084,33 +1193,25 @@ function drawFigure(ctx, comp, pal, rr, hits, Lk, A){
       ink(ctx, lips, true, 6, pal.ink, rr(480));
       // 口が開いていれば歯を描く（笑顔は本人らしさが強く出る）
       if(open){
-        const inner = MOUTH_INNER.map(i => f(tp(cp.M, cp.lm[i])));
+        const inner = MOUTH_INNER.map(i => f(src(i)));
         ctx.save(); polyPathP(ctx, inner); ctx.fillStyle = pal.white; ctx.fill(); ctx.clip();
         const ib = bbox(inner); ctx.strokeStyle = pal.ink; ctx.lineWidth = 3; ctx.globalAlpha = .6;
         for(let x = ib.x0 + ib.w/8; x < ib.x1; x += ib.w/8){ ctx.beginPath(); ctx.moveTo(x, ib.y0); ctx.lineTo(x, ib.y1); ctx.stroke(); }
         ctx.restore();
         ink(ctx, inner, true, 5, pal.ink, rr(482));
       } else {
-        ink(ctx, LIPS_INNER.map(i => f(tp(cp.M, cp.lm[i]))), false, 6, pal.ink, rr(481));
+        ink(ctx, LIPS_INNER.map(i => f(src(i))), false, 6, pal.ink, rr(481));
       }
     }
     H('mouth', p => dist(p, tgt) < lb.w*.6);
   }
-
-  // メガネなどの小物：輪郭線だけで描く
-  if(G.accShape){
-    const t = tmp(0);
-    t.drawImage(G.accShape.canvas, 0, 0); t.globalCompositeOperation = 'source-in'; t.fillStyle = pal.ink; t.fillRect(0,0,OW,OH);
-    const u = tmp(1);
-    for(let a=0; a<12; a++) u.drawImage(TMP[0], Math.cos(a*Math.PI/6)*6, Math.sin(a*Math.PI/6)*6);
-    u.globalCompositeOperation = 'destination-out'; u.drawImage(G.accShape.canvas, 0, 0);
-    ctx.drawImage(TMP[1], 0, 0);
-  }
 }
 
 /* 輪郭線を残さない構図（色面・ばらばら）の土台 */
-function drawFreeBase(ctx, comp, pal, rr, H, Lk, A, fc){
+function drawFreeBase(L, comp, pal, rr, H, Lk, A, fc){
   const P = S.P, G = S.G, B = G.B, fw = G.fw, fh = G.fh, side = P.side;
+  const ctx = L.head;
+  const layerOf = kind => kind === 'body' || kind === 'neck' ? L.body : kind === 'bg' ? L.bg : L.head;
   const tones = fc.slice().sort((a,b) => lumHex(b) - lumHex(a));
   const hairCol = pal.hair[P.hairIdx % pal.hair.length];
   const shadeIn = (clipPolys, alpha) => {   // 本人の陰影を、指定した面の中にだけ描く
@@ -1138,22 +1239,23 @@ function drawFreeBase(ctx, comp, pal, rr, H, Lk, A, fc){
     cells.forEach((c,i) => {
       const pat = c.kind === 'body' ? (Lk < .7 && c.r < .55 ? P.bodyPat : 'plain') : c.kind === 'bg' ? c.pat : 'plain';
       const acc = c.kind === 'body' ? pal.stripe : pal.bg[(Math.floor(c.r*5) + 2) % pal.bg.length];
-      paint(ctx, c.poly, colOf(c), rr(700 + i), pat, acc);
+      paint(layerOf(c.kind), c.poly, colOf(c), rr(700 + i), pat, acc);
       H('cell', p => inPoly(p, c.poly), i);
     });
     shadeIn(cells.filter(c => c.kind === 'face').map(c => c.poly), .2 + .5*Lk);
     // 半透明の面を重ねる
+    // （掛け合わせは renderLive で層を重ねるときに行う）
     cells.veils.forEach((v,i) => {
-      ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .28;
-      paint(ctx, v.poly, pal.bg[v.col % pal.bg.length], rr(760 + i), 'plain'); ctx.restore();
+      paint(L.veil, v.poly, pal.bg[v.col % pal.bg.length], rr(760 + i), 'plain');
       ctx.save(); ctx.globalAlpha = .6; ink(ctx, v.poly, true, 3, pal.ink, rr(770 + i)); ctx.restore();
     });
+    P.hasVeil = cells.veils.length > 0;
     if(P.cheek){
       const ck = B[side > 0 ? 425 : 205];
       ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = pal.cheek;
       ctx.beginPath(); ctx.arc(ck.x + side*fw*.1, ck.y + fh*.03, fw*.08, 0, Math.PI*2); ctx.fill(); ctx.restore();
     }
-    cells.forEach((c,i) => ink(ctx, c.poly, true, c.kind === 'bg' ? 5 : 4, pal.ink, rr(780 + i)));
+    cells.forEach((c,i) => ink(layerOf(c.kind), c.poly, true, c.kind === 'bg' ? 5 : 4, pal.ink, rr(780 + i)));
     if(P.nose === 'profile'){
       const pr = profPts(side), lo = MIDLINE.indexOf(168), hi = MIDLINE.indexOf(0);
       const seg = pr.slice(lo, hi + 1);
@@ -1186,8 +1288,8 @@ function drawFreeBase(ctx, comp, pal, rr, H, Lk, A, fc){
   }
   ctx.restore();
   const torso = blockPoly(bl.torso);
-  paint(ctx, torso, pal.cloth, rr(210), Lk < .7 ? P.bodyPat : 'plain', pal.stripe);
-  ink(ctx, torso, true, 7, pal.ink, rr(211));
+  paint(L.body, torso, pal.cloth, rr(210), Lk < .7 ? P.bodyPat : 'plain', pal.stripe);
+  ink(L.body, torso, true, 7, pal.ink, rr(211));
   H('body', p => inPoly(p, torso));
   const polys = bl.list.map(blockPoly);
   polys.forEach((poly,i) => {
@@ -1277,19 +1379,177 @@ out.addEventListener('click', e => {
 });
 
 $('#btnShuffle').onclick = () => withBusy(() => { S.seed = (Math.random()*2**31) | 0; buildPicasso(); buildStyleChips(); draw(); });
-$('#btnSave').onclick = () => {
-  out.toBlob(async blob => {
-    const d = new Date(), z = v => String(v).padStart(2,'0');
-    const name = `cubism-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`;
-    const file = new File([blob], name, { type:'image/png' });
-    if(matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files:[file] })){
-      try { await navigator.share({ files:[file], title:'CubismCamera' }); return; }
-      catch(e){ if(e.name === 'AbortError') return; }
-    }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  }, 'image/png');
+async function saveBlob(blob, ext){
+  const d = new Date(), z = v => String(v).padStart(2,'0');
+  const name = `cubism-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`;
+  const file = new File([blob], name, { type:blob.type });
+  if(matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files:[file] })){
+    try { await navigator.share({ files:[file], title:'CubismCamera' }); return; }
+    catch(e){ if(e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$('#btnSave').onclick = () => out.toBlob(blob => saveBlob(blob, 'png'), 'image/png');
+
+/* =====================================================================
+   動くピカソ：カメラの顔に合わせて、絵の目・眉・口を動かす
+   ===================================================================== */
+const MOUTH_IDX = [...new Set([...LIPS, ...MOUTH_INNER, ...LIPS_INNER])];
+const REC_MAX = 10;   // 録画の最長秒数
+
+/* 顔の点 O(i)（出力座標）から、目の開き・視線・眉の高さを測る */
+function faceMetrics(O){
+  const E = { eyeL:[386,374,362,263,473], eyeR:[159,145,33,133,468] };
+  const ratio = {}, gaze = { x:0, y:0 }; let eyeY = 0;
+  for(const g in E){
+    const [u, l, a, b, ir] = E[g], pa = O(a), pb = O(b), w = dist(pa, pb) || 1;
+    const mid = { x:(pa.x + pb.x)/2, y:(pa.y + pb.y)/2 }, iris = O(ir);
+    ratio[g] = dist(O(u), O(l)) / w;
+    if(iris){ gaze.x += (iris.x - mid.x) / w / 2; gaze.y += (iris.y - mid.y) / w / 2; }
+    eyeY += mid.y / 2;
+  }
+  const browY = centroid([...BROW_L, ...BROW_R].map(O)).y;
+  // 顔の向き：鼻先が顔の左右の中心からどれだけずれているか(yaw)、目〜あごの間のどこにあるか(pitch)
+  const cl = O(234), cr = O(454), eyeMid = { x:(O(33).x + O(263).x)/2, y:(O(33).y + O(263).y)/2 }, nose = O(1);
+  return { ratio, gaze, brow:(eyeY - browY) / dist(O(10), O(152)),
+    yaw:(nose.x - (cl.x + cr.x)/2) / (dist(cl, cr) || 1),
+    pitch:(nose.y - eyeMid.y) / ((O(152).y - eyeMid.y) || 1) };
+}
+// 首のかしげ（写真の座標での両目の傾き、度）
+const rollOf = pts => Math.atan2(pts[263].y - pts[33].y, pts[263].x - pts[33].x) * 180 / Math.PI;
+const liveNeutral = () => ({ open:{ eyeL:1, eyeR:1 }, gaze:{ x:0, y:0 }, brow:0, mouth:null,
+  motion:{ dx:0, dy:0, roll:0, yaw:0, pitch:0 } });
+
+function liveUpdate(lm, vw, vh){
+  const pts = lm.map(p => ({ x:p.x*vw, y:p.y*vh }));
+  const { M } = capMatrix(pts), O = i => pts[i] && tp(M, pts[i]);
+  const m = faceMetrics(O), b = S.liveBase, L = S.live;
+  const ema = (a, v, t) => a + (v - a)*t, clamp = (v, a) => Math.max(-a, Math.min(a, v));
+  // 自撮りカメラのときは小窓が鏡になっているので、絵の動きも鏡に合わせる
+  const mir = S.facing === 'user' ? -1 : 1;
+  for(const g of ['eyeL','eyeR']){
+    // 普段の開き具合（ゆっくり忘れる最大値）を基準に、閉じ具合を出す
+    b.ratio[g] = Math.max(b.ratio[g]*.998, m.ratio[g]);
+    const open = Math.max(0, Math.min(1, (m.ratio[g] - .3*b.ratio[g]) / (.5*b.ratio[g])));
+    const slot = mir < 0 ? (g === 'eyeL' ? 'eyeR' : 'eyeL') : g;
+    L.open[slot] = ema(L.open[slot], open, .7);
+  }
+  L.gaze.x = ema(L.gaze.x, (m.gaze.x - b.gaze.x)*mir, .5);
+  L.gaze.y = ema(L.gaze.y, m.gaze.y - b.gaze.y, .5);
+  L.brow = ema(L.brow, m.brow - b.brow, .5);
+  const prev = L.mouth; L.mouth = {};
+  for(const i of MOUTH_IDX){
+    const q = O(i), p = mir < 0 ? { x:OW - q.x, y:q.y } : q;   // 顔の中心線は x = OW/2
+    L.mouth[i] = prev ? { x:ema(prev[i].x, p.x, .6), y:ema(prev[i].y, p.y, .6) } : p;
+  }
+
+  // 体の動き：顔の位置（最初の位置を基準に、ゆっくり真ん中へ戻る）・首のかしげ・向き
+  const cx = (lm[10].x + lm[152].x)/2, cy = (lm[10].y + lm[152].y)/2;
+  if(!b.pos) b.pos = { x:cx, y:cy };
+  b.pos.x += (cx - b.pos.x)*.005; b.pos.y += (cy - b.pos.y)*.005;
+  const mo = L.motion, t = .35;
+  mo.dx = ema(mo.dx, clamp((cx - b.pos.x)*OW*1.3*mir, OW*.3), t);
+  mo.dy = ema(mo.dy, clamp((cy - b.pos.y)*OH, OH*.2), t);
+  mo.roll = ema(mo.roll, clamp((rollOf(pts) - b.roll)*mir*1.3, 35), t);
+  mo.yaw = ema(mo.yaw, clamp((m.yaw - b.yaw)*mir, .35), t);
+  mo.pitch = ema(mo.pitch, clamp(m.pitch - b.pitch, .25), t);
+}
+
+function liveLoop(){
+  if(!S.liveOn) return;
+  requestAnimationFrame(liveLoop);
+  if(liveVid.readyState < 2 || liveVid.currentTime === S.liveVT) return;
+  S.liveVT = liveVid.currentTime;
+  let res;
+  try { res = S.landmarker.detectForVideo(liveVid, performance.now()); } catch(e){ console.warn(e); return; }
+  const lm = res.faceLandmarks?.[0];
+  if(lm){ liveUpdate(lm, liveVid.videoWidth, liveVid.videoHeight); S.liveLost = 0; $('#liveMsg').textContent = ''; }
+  else if(++S.liveLost > 8){
+    // 顔を見失ったら表情は戻し、体はゆっくり元の位置へ
+    const mo = S.live.motion; S.live = liveNeutral();
+    for(const k in mo) S.live.motion[k] = mo[k]*.9;
+    $('#liveMsg').textContent = '顔が見えません';
+  }
+  renderLive();
+}
+
+async function startLive(){
+  if(S.liveOn || !S.P) return;
+  S.liveOn = true; updateLiveUI();
+  $('#liveMsg').textContent = 'カメラを起動中…';
+  try { await startCamera(liveVid); await modelReady; }
+  catch(e){ console.error(e); stopLive(); $('#liveMsg').textContent = 'カメラを起動できませんでした'; return; }
+  if(!S.liveOn){ stopCamera(); return; }   // 起動中に止められた
+  const cap = S.caps[S.G.bi];
+  S.liveBase = faceMetrics(i => cap.lm[i] && tp(cap.M, cap.lm[i]));   // 撮影した正面の顔を「ふつうの顔」とする
+  S.liveBase.roll = rollOf(cap.lm); S.liveBase.pos = null;
+  S.live = liveNeutral(); S.liveLost = 0; S.liveVT = -1;
+  $('#liveMsg').textContent = '';
+  liveLoop();
+}
+function stopLive(){
+  stopRec();
+  const was = S.liveOn;
+  S.liveOn = false; S.live = null;
+  if(was) stopCamera();
+  liveVid.srcObject = null;
+  $('#liveMsg').textContent = '';
+  updateLiveUI();
+  if(was && S.P) renderLive();
+}
+function updateLiveUI(){
+  const on = S.liveOn, recording = !!S.rec;
+  $('#btnLive').textContent = on ? '■ 止める' : '▶ 動かす';
+  $('#btnLive').classList.toggle('on', on);
+  liveVid.classList.toggle('on', on);
+  const r = $('#btnRec');
+  r.hidden = !(on || S.clip);
+  r.classList.toggle('rec', recording);
+  r.classList.toggle('ready', !recording && !!S.clip);
+  if(!recording) r.textContent = S.clip ? '⤓ 動画を保存' : '● 録画';
+  $('.tip').textContent = on ? '顔を動かすと絵も動きます（右下の小窓をタップでカメラ切替）' : '目・口・髪・顔の面をタップすると変わります';
+}
+
+/* 録画：キャンバスをそのまま動画にする */
+function startRec(){
+  const mime = ['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm']
+    .find(t => window.MediaRecorder?.isTypeSupported?.(t));
+  if(!mime || !out.captureStream){ $('#liveMsg').textContent = 'この端末は録画に対応していません'; return; }
+  const stream = out.captureStream(30), chunks = [];
+  const rec = new MediaRecorder(stream, { mimeType:mime, videoBitsPerSecond:6e6 });
+  rec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    clearInterval(S.recTimer); S.rec = null;
+    const type = mime.split(';')[0];
+    if(chunks.length && !rec.discard) S.clip ={ blob:new Blob(chunks, { type }), ext:type.includes('mp4') ? 'mp4' : 'webm' };
+    updateLiveUI();
+  };
+  rec.start(500);
+  S.rec = rec; S.clip = null;
+  const t0 = Date.now(), tick = () => {
+    const s = Math.floor((Date.now() - t0) / 1000);
+    $('#btnRec').textContent = `■ 停止 0:${String(s).padStart(2,'0')}`;
+    if(s >= REC_MAX) stopRec();
+  };
+  updateLiveUI(); tick(); S.recTimer = setInterval(tick, 250);
+}
+function stopRec(discard = false){ if(S.rec && S.rec.state !== 'inactive'){ S.rec.discard = discard; S.rec.stop(); } }
+
+$('#btnLive').onclick = () => S.liveOn ? stopLive() : startLive();
+$('#btnRec').onclick = () => {
+  if(S.rec) return stopRec();
+  if(S.clip){ const c = S.clip; S.clip = null; updateLiveUI(); return saveBlob(c.blob, c.ext); }   // タップした流れで保存（共有シートを開くため）
+  if(S.liveOn) startRec();
 };
+liveVid.onclick = async () => {
+  if(!S.liveOn) return;
+  S.facing = S.facing === 'environment' ? 'user' : 'environment';
+  flipLabel();
+  try { await startCamera(liveVid); S.liveVT = -1; if(S.liveBase) S.liveBase.pos = null; } catch(e){ console.error(e); }
+};
+document.addEventListener('visibilitychange', () => { if(document.hidden && S.liveOn) stopLive(); });
 
 /* ---------- 撮影開始 ---------- */
 async function beginCapture(){
@@ -1312,7 +1572,7 @@ $('#btnStart').onclick = async () => {
     $('#status').textContent = 'カメラを起動できませんでした：' + (e.message || e.name) + '（HTTPSで開いているか確認してください）';
   } finally { $('#btnStart').disabled = false; }
 };
-$('#btnRetake').onclick = () => beginCapture().catch(e => { console.error(e); setHint('カメラを起動できませんでした'); });
+$('#btnRetake').onclick = () => { stopRec(true); stopLive(); S.clip = null; updateLiveUI(); beginCapture().catch(e => { console.error(e); setHint('カメラを起動できませんでした'); }); };
 const flipLabel = () => { $('#btnFlip').textContent = S.facing === 'environment' ? '自撮りカメラにする' : '外側カメラにする'; };
 $('#btnFlip').onclick = async () => {
   S.facing = S.facing === 'environment' ? 'user' : 'environment';
