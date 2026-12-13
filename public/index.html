@@ -3,105 +3,215 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#14110e">
+<meta name="theme-color" content="#141413">
 <title>CubismCamera</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
 <style>
+  /* ===== 美術館のインタラクティブ展示 × レンジファインダー =====
+     角は立てる（0〜2px）・線は1.5pxの実線・影/ぼかし/グラデーションなし */
   :root{
-    --bg:#14110e; --fg:#f1e8d6; --muted:#a8997f; --accent:#d9a441; --panel:#221d17; --line:#3a3127;
+    --ink:#141413; --paper:#F3EFE6; --terra:#C85A32; --ultra:#1E3F66;
+    --paper-dim:rgba(243,239,230,.62); --paper-faint:rgba(243,239,230,.38);
+    --rule:1.5px;
+    --sans:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
+    --geo:"Jost","Futura","Century Gothic",sans-serif;
+    --mono:"JetBrains Mono","Zen Kaku Gothic New",ui-monospace,monospace;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
-    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;overscroll-behavior:none}
-  button{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);
-    border-radius:999px;padding:12px 18px;font-size:15px;cursor:pointer}
-  button:disabled{opacity:.4}
-  button.primary{background:var(--accent);color:#1b1408;border-color:var(--accent);font-weight:700}
+  html,body{margin:0;height:100%;background:var(--ink);color:var(--paper);font-family:var(--sans);
+    letter-spacing:-.02em;font-feature-settings:"palt";overscroll-behavior:none;-webkit-font-smoothing:antialiased}
+  button{font:inherit;letter-spacing:inherit;color:inherit;background:transparent;border:var(--rule) solid currentColor;
+    border-radius:0;padding:10px 14px;font-size:14px;cursor:pointer;-webkit-appearance:none;appearance:none}
+  button:disabled{opacity:.4;cursor:default}
+  button:focus-visible{outline:var(--rule) solid var(--terra);outline-offset:2px}
+  .mono{font-family:var(--mono);letter-spacing:.06em;font-feature-settings:normal}
   .screen{position:fixed;inset:0;display:none}
   .screen.active{display:flex}
 
-  /* start */
-  #start{flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:18px}
-  #start h1{font-size:34px;margin:0;letter-spacing:.04em}
-  #start h1 span{display:inline-block;transform:skewX(-8deg) rotate(-3deg);color:var(--accent)}
-  #start p{margin:0;color:var(--muted);line-height:1.7;font-size:14px;max-width:340px}
-  #start .logo{width:120px;height:120px}
-  #status{font-size:12px;color:var(--muted);min-height:1em}
+  /* L字のクロップマーク */
+  .crop{position:absolute;width:18px;height:18px;border:0 solid var(--paper);pointer-events:none}
+  .crop.tl{top:0;left:0;border-top-width:var(--rule);border-left-width:var(--rule)}
+  .crop.tr{top:0;right:0;border-top-width:var(--rule);border-right-width:var(--rule)}
+  .crop.bl{bottom:0;left:0;border-bottom-width:var(--rule);border-left-width:var(--rule)}
+  .crop.br{bottom:0;right:0;border-bottom-width:var(--rule);border-right-width:var(--rule)}
 
-  /* capture */
-  #capture{flex-direction:column;background:#000}
-  #stage{position:absolute;inset:0;overflow:hidden}
+  /* ステータス表示（ビデオカメラの上端） */
+  .statusbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    height:calc(env(safe-area-inset-top) + 44px);padding:env(safe-area-inset-top) 14px 0;
+    background:var(--ink);border-bottom:var(--rule) solid var(--paper);font-size:11px}
+  .statusbar button{padding:5px 9px;font-size:11px;font-family:var(--mono);letter-spacing:.06em;white-space:nowrap}
+  .statusbar .brand{font-family:var(--mono);font-weight:500;letter-spacing:.14em;white-space:nowrap}
+  .statusbar .brand b{font-weight:500;color:var(--terra)}
+
+  /* ---------- スタート：アートポスター ---------- */
+  #start{background:var(--paper);color:var(--ink);overflow:hidden}
+  #start.active{display:block}
+  #start .lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #start .sheet{position:relative;height:100%;max-width:640px;margin:0 auto;display:grid;
+    grid-template-rows:auto minmax(0,1fr) auto auto;
+    padding:calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 18px)}
+  #start .title{margin:12px 0 0;font-family:var(--geo);font-weight:500;font-size:clamp(56px,20vw,150px);
+    line-height:.84;letter-spacing:-.05em}
+  #start .title span{display:block}
+  #start .title .l2{text-align:right}
+  #start .title .l2::before{content:"";display:inline-block;width:.32em;height:.32em;background:var(--terra);
+    margin-right:.12em;vertical-align:.08em}
+  #start .art{position:relative;min-height:0;margin:0}
+  #start .art svg{position:absolute;right:-10px;bottom:-4px;height:min(100%, 86vw, 420px);width:auto;aspect-ratio:1}
+  #start .actions{display:flex;flex-direction:column;margin-top:20px}
+  #btnStart{display:flex;justify-content:space-between;align-items:center;padding:18px;font-size:18px;font-weight:700;
+    background:var(--ink);color:var(--paper);border-color:var(--ink);letter-spacing:.02em}
+  #btnStart .mono{font-size:12px;font-weight:400}
+  #btnStart:active{background:var(--terra);border-color:var(--terra)}
+  #status{font-family:var(--mono);font-size:11px;line-height:1.6;min-height:1.6em;margin-top:10px;color:var(--terra)}
+
+  /* ---------- 撮影：ファインダー ---------- */
+  #capture{--top:calc(env(safe-area-inset-top) + 44px);--bot:calc(env(safe-area-inset-bottom) + 150px);background:var(--ink)}
+  #stage{position:absolute;left:0;right:0;top:var(--top);bottom:var(--bot);overflow:hidden}
   #stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   #stage.mirror{transform:scaleX(-1)}
-  #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
-  #flash.on{opacity:.8;transition:none}
-  #topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;
-    padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:linear-gradient(#000a,#0000)}
-  #topbar button{padding:8px 14px;font-size:13px;background:#0008}
-  #yawText{font-size:12px;color:#fffa;font-variant-numeric:tabular-nums}
-  #hint{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 125px);
-    text-align:center;font-size:15px;text-shadow:0 1px 4px #000;line-height:1.5}
-  #bottom{position:absolute;left:0;right:0;bottom:0;padding:0 16px calc(env(safe-area-inset-bottom) + 14px);
-    background:linear-gradient(#0000,#000c 30%)}
-  #gauge{position:relative;height:96px;margin:0 22px}
-  #gauge .track{position:absolute;left:0;right:0;top:50%;height:2px;background:#fff4}
-  #gauge .slot{position:absolute;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;
-    border:2px dashed #fff8;background:#0006 center/cover no-repeat;transition:transform .2s,border-color .2s}
-  #gauge .slot.hot{border-color:var(--accent);transform:scale(1.15)}
-  #gauge .slot.done{border:2px solid var(--accent)}
-  #needle{position:absolute;top:10px;bottom:10px;width:3px;margin-left:-1.5px;background:var(--accent);
-    border-radius:2px;box-shadow:0 0 8px var(--accent);display:none}
+  #flash{position:absolute;inset:0;background:var(--paper);opacity:0;pointer-events:none;transition:opacity .35s}
+  #flash.on{opacity:.85;transition:none}
+  #topbar{position:absolute;top:0;left:0;right:0}
+  #topbar .st{display:flex;gap:14px;align-items:center;white-space:nowrap}
+  #topbar .st b{font-weight:500;color:var(--terra)}
+  #yawText{font-variant-numeric:tabular-nums;min-width:4ch}
+  #finder{position:absolute;left:12px;right:12px;top:calc(var(--top) + 12px);bottom:calc(var(--bot) + 12px);pointer-events:none}
+  #finder .cross{position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;opacity:.7}
+  #finder .cross::before,#finder .cross::after{content:"";position:absolute;background:var(--paper)}
+  #finder .cross::before{left:0;right:0;top:50%;height:var(--rule);margin-top:-.75px}
+  #finder .cross::after{top:0;bottom:0;left:50%;width:var(--rule);margin-left:-.75px}
+  #bottom{position:absolute;left:0;right:0;bottom:0;height:var(--bot);display:flex;flex-direction:column;
+    padding:12px 16px calc(env(safe-area-inset-bottom) + 10px);background:var(--ink);border-top:var(--rule) solid var(--paper)}
+  #hint{min-height:42px;font-size:14px;line-height:1.5;text-align:center}
+  #gauge{position:relative;flex:1;margin:0 30px}
+  #gauge .track{position:absolute;left:-14px;right:-14px;top:50%;border-top:var(--rule) solid var(--paper-faint)}
+  #gauge .slot{position:absolute;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;
+    border:var(--rule) dashed var(--paper-dim);background:var(--ink) center/cover no-repeat;transition:transform .2s,border-color .2s}
+  #gauge .slot::after{content:attr(data-a);position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:3px;
+    font-family:var(--mono);font-size:9px;letter-spacing:.04em;color:var(--paper-dim);white-space:nowrap}
+  #gauge .slot.hot{border:var(--rule) solid var(--terra);transform:scale(1.12)}
+  #gauge .slot.done{border:var(--rule) solid var(--paper)}
+  #gauge .slot.done::after{color:var(--paper)}
+  #needle{position:absolute;top:2px;bottom:14px;width:var(--rule);margin-left:-.75px;background:var(--terra);display:none}
+  #needle::before{content:"";position:absolute;top:-2px;left:50%;margin-left:-5px;border:5px solid transparent;border-top:7px solid var(--terra);border-bottom:0}
   #capture.mirror #gauge{transform:scaleX(-1)}
+  #capture.mirror #gauge .slot::after{transform:translateX(-50%) scaleX(-1)}
 
-  /* result：上に絵、下に操作パネル（パネルは常に全部見える） */
-  #result{flex-direction:column;padding-top:env(safe-area-inset-top)}
-  #outWrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:10px 12px 6px}
-  #out{display:block;max-width:100%;max-height:100%;width:auto;height:auto;border-radius:6px;
-    box-shadow:0 10px 40px #000a;touch-action:manipulation}
-  #panel{flex:none;display:flex;flex-direction:column;gap:8px;padding:6px 12px calc(env(safe-area-inset-bottom) + 12px);
-    background:var(--panel);border-top:1px solid var(--line);border-radius:16px 16px 0 0}
-  .tip{margin:0;font-size:11px;color:var(--muted);text-align:center}
-  #likeRow{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
-  #likeRow input{flex:1;min-width:0;accent-color:var(--accent);height:28px}
-  .chipRow{display:flex;align-items:center;gap:8px;min-width:0}
-  .chipRow > span{flex:none;font-size:11px;color:var(--muted);width:2.4em}
-  .chips{display:flex;flex-wrap:wrap;gap:5px;min-width:0;flex:1}
-  .chips button{flex:none;padding:6px 10px;font-size:12.5px;background:var(--bg)}
-  .chips button.on{background:var(--fg);color:var(--bg)}
-  #actions{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px;margin-top:2px}
-  #actions button{padding:12px 4px;font-size:15px;white-space:nowrap}
-  /* 動くピカソ */
-  #outWrap{position:relative}
-  #liveBar{position:absolute;top:16px;right:20px;display:flex;gap:6px;align-items:center}
-  #liveBar button{padding:8px 14px;font-size:13px;background:#000b;border-color:#fff3}
-  #btnLive.on{background:var(--accent);color:#1b1408;border-color:var(--accent);font-weight:700}
-  #btnRec.rec{background:#c62828;border-color:#c62828}
-  #btnRec.ready{background:var(--fg);color:var(--bg)}
-  #liveMsg{position:absolute;top:60px;right:20px;font-size:12px;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
-  #liveVid{position:absolute;left:20px;bottom:14px;width:22%;max-width:120px;aspect-ratio:3/4;object-fit:cover;
-    border-radius:10px;border:2px solid var(--accent);background:#000;display:none;cursor:pointer}
+  /* ---------- 結果：作品＋操作パネル ---------- */
+  #result{flex-direction:column}
+  #liveBar{flex:none}
+  #liveBar .ctl{display:flex;align-items:center;gap:6px}
+  #liveBar .brand{display:none}
+  @media (min-width:400px){ #liveBar .brand{display:inline} }
+  #camState{display:flex;align-items:center;gap:6px;margin-right:4px;letter-spacing:.14em;color:var(--terra)}
+  #camState:empty{display:none}
+  #camState::before{content:"";width:7px;height:7px;background:var(--terra);animation:blink 1s steps(1,end) infinite}
+  @keyframes blink{50%{opacity:0}}
+  #btnLive.on{background:var(--paper);color:var(--ink);border-color:var(--paper)}
+  #btnRec.rec{background:var(--terra);border-color:var(--terra);color:var(--paper)}
+  #btnRec.ready{background:var(--ultra);border-color:var(--paper)}
+
+  #outWrap{flex:1;min-height:0;padding:16px 18px 40px}
+  #fit{width:100%;height:100%;container-type:size;display:flex;align-items:center;justify-content:center}
+  #frame{position:relative;width:min(100cqw, 75cqh);aspect-ratio:3/4}
+  #frame .crop{margin:-8px}
+  #out{display:block;width:100%;height:100%;touch-action:manipulation}
+  /* キャンバスへの鉛筆メモのように */
+  .tip{position:absolute;top:100%;left:0;right:0;margin:10px 0 0;font-size:11px;line-height:1.55;color:var(--paper-dim);pointer-events:none}
+  .tip::before{content:"";display:inline-block;width:16px;border-top:1px solid currentColor;vertical-align:.3em;margin-right:8px}
+  #liveMsg{position:absolute;left:10px;top:10px;font-size:11px;pointer-events:none}
+  #liveMsg:not(:empty){padding:3px 7px;background:var(--ink);border:var(--rule) solid var(--paper)}
+  #liveVid{position:absolute;right:10px;bottom:10px;width:24%;max-width:120px;aspect-ratio:3/4;object-fit:cover;
+    border:var(--rule) solid var(--paper);background:var(--ink);display:none;cursor:pointer}
   #liveVid.on{display:block}
   #liveVid.mirror{transform:scaleX(-1)}
-  #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000a;font-size:15px}
+
+  #panel{flex:none;display:flex;flex-direction:column;padding:14px 14px calc(env(safe-area-inset-bottom) + 12px);
+    background:var(--ink);border-top:var(--rule) solid var(--paper)}
+  /* スライダーは常に表示。構図・配色は見出し付きの連結した行（切り替え不要） */
+  #likeRow{display:flex;align-items:center;gap:12px;font-size:12px;margin-bottom:12px}
+  #likeRow > span{flex:none}
+  #like{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:30px;margin:0;background:transparent;cursor:pointer}
+  #like::-webkit-slider-runnable-track{height:var(--rule);background:var(--paper)}
+  #like::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:24px;margin-top:-11.25px;border-radius:0;
+    background:var(--terra);border:var(--rule) solid var(--paper)}
+  #like::-moz-range-track{height:var(--rule);background:var(--paper)}
+  #like::-moz-range-thumb{width:12px;height:24px;border-radius:0;background:var(--terra);border:var(--rule) solid var(--paper)}
+  .idxRow{display:grid;grid-template-columns:3.4em minmax(0,1fr);height:42px;border:var(--rule) solid var(--paper)}
+  .idxRow + .idxRow{border-top:0}
+  .idxRow > span{display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;
+    background:var(--paper);color:var(--ink)}
+  .chips{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+  .chips button{padding:0 1px;font-size:12px;white-space:nowrap;border:0;border-left:var(--rule) solid var(--paper-faint)}
+  .chips button.on{background:var(--ultra);color:var(--paper)}
+  /* 最下段：撮り直す（文字だけ）／再構成（主）／保存（ベタ塗り） */
+  #actions{display:grid;grid-template-columns:1fr 1.7fr 1fr;align-items:center;gap:12px;margin-top:14px}
+  #btnRetake{border:0;padding:14px 0;text-align:left;font-size:14px;color:var(--paper-dim)}
+  #btnRetake::before{content:"← ";font-family:var(--mono)}
+  #btnRetake:active{color:var(--paper)}
+  #btnShuffle{display:flex;align-items:center;justify-content:center;gap:12px;height:58px;font-size:19px;font-weight:700;letter-spacing:.04em}
+  #btnShuffle::before{content:"";flex:none;width:14px;height:14px;background:var(--terra);clip-path:polygon(0 0,100% 0,0 100%);transition:transform .25s}
+  #btnShuffle:active{background:var(--paper);color:var(--ink)}
+  #btnShuffle:active::before{transform:rotate(180deg)}
+  #btnSave{height:46px;font-weight:700;background:var(--terra);border-color:var(--terra);color:var(--paper)}
+  #btnSave:active{background:var(--paper);border-color:var(--paper);color:var(--ink)}
+
+  /* ---------- 組み立て中：幾何学の面が組み替わる ---------- */
+  #busy{position:fixed;inset:0;z-index:10;display:none;flex-direction:column;align-items:center;justify-content:center;gap:20px;
+    background:rgba(20,20,19,.9)}
   #busy.on{display:flex}
+  .assemble{display:grid;grid-template-columns:repeat(2,30px);grid-template-rows:repeat(2,30px);border:var(--rule) solid var(--paper)}
+  .assemble i{position:relative;background:var(--a);will-change:transform;animation:turn 2.4s infinite}
+  .assemble i::before{content:"";position:absolute;inset:0;background:var(--b);clip-path:polygon(0 0,100% 0,0 100%)}
+  .assemble i:nth-child(1){--a:var(--ink);--b:var(--terra)}
+  .assemble i:nth-child(2){--a:var(--paper);--b:var(--ultra);animation-delay:-.6s;animation-direction:reverse}
+  .assemble i:nth-child(3){--a:var(--ultra);--b:var(--paper);animation-delay:-1.2s;animation-direction:reverse}
+  .assemble i:nth-child(4){--a:var(--terra);--b:var(--ink);animation-delay:-1.8s}
+  @keyframes turn{
+    0%,18%{transform:rotate(0)} 25%,43%{transform:rotate(90deg)} 50%,68%{transform:rotate(180deg)}
+    75%,93%{transform:rotate(270deg)} 100%{transform:rotate(360deg)}
+  }
+  #busy p{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:10px;letter-spacing:.24em}
+  #busy p span{font-family:var(--sans);font-size:14px;letter-spacing:-.01em}
+  @media (prefers-reduced-motion:reduce){ .assemble i{animation-duration:6s} }
 </style>
 </head>
 <body>
 
 <section id="start" class="screen active">
-  <svg class="logo" viewBox="0 0 120 120" aria-hidden="true">
-    <polygon points="10,20 70,8 58,64" fill="#a88a5c"/>
-    <polygon points="70,8 112,40 58,64" fill="#cdb88a"/>
-    <polygon points="10,20 58,64 22,104" fill="#4a3a2a"/>
-    <polygon points="58,64 112,40 96,110" fill="#7a6243"/>
-    <polygon points="22,104 58,64 96,110" fill="#d9a441"/>
-    <g fill="none" stroke="#1a130d" stroke-width="3" stroke-linejoin="round">
-      <polygon points="10,20 70,8 112,40 96,110 22,104"/>
-      <path d="M10 20 58 64 70 8M58 64 112 40M58 64 96 110M58 64 22 104"/>
+  <svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <g fill="none" stroke="#141413" stroke-opacity=".32" stroke-width=".75" vector-effect="non-scaling-stroke">
+      <path vector-effect="non-scaling-stroke" d="M61.8 0V100M23.6 38.2V100M0 38.2H100M0 72H61.8M0 100L61.8 0M61.8 38.2L100 100M61.8 72L100 38.2"/>
     </g>
   </svg>
-  <h1>Cubism<span>Camera</span></h1>
-  <button id="btnStart" class="primary">はじめる</button>
-  <div id="status"></div>
+  <div class="sheet">
+    <h1 class="title"><span class="l1">Cubism</span><span class="l2">Camera</span></h1>
+    <figure class="art">
+      <svg viewBox="0 0 120 120" aria-hidden="true">
+        <polygon points="10,20 70,8 58,64" fill="#1E3F66"/>
+        <polygon points="70,8 112,40 58,64" fill="#F3EFE6"/>
+        <polygon points="10,20 58,64 22,104" fill="#141413"/>
+        <polygon points="58,64 112,40 96,110" fill="#C85A32"/>
+        <polygon points="22,104 58,64 96,110" fill="#F3EFE6"/>
+        <g fill="none" stroke="#141413" stroke-width="1.5" stroke-linejoin="miter" vector-effect="non-scaling-stroke">
+          <polygon vector-effect="non-scaling-stroke" points="10,20 70,8 112,40 96,110 22,104"/>
+          <path vector-effect="non-scaling-stroke" d="M10 20 58 64 70 8M58 64 112 40M58 64 96 110M58 64 22 104"/>
+          <path vector-effect="non-scaling-stroke" d="M74 33Q85 24 96 34Q85 41 74 33Z" fill="#F3EFE6"/>
+          <path vector-effect="non-scaling-stroke" d="M46 92H74"/>
+        </g>
+        <circle cx="85" cy="33" r="3.4" fill="#141413"/>
+        <rect x="27" y="35" width="13" height="7" fill="#F3EFE6"/>
+        <rect x="31" y="36.5" width="4" height="4" fill="#141413"/>
+      </svg>
+    </figure>
+    <div class="actions">
+      <button id="btnStart"><span>はじめる</span><span class="mono">START →</span></button>
+    </div>
+    <div id="status" role="status"></div>
+  </div>
 </section>
 
 <section id="capture" class="screen">
@@ -110,37 +220,54 @@
     <canvas id="overlay"></canvas>
     <div id="flash"></div>
   </div>
-  <div id="topbar">
-    <button id="btnFlip">自撮りカメラにする</button>
-    <span id="yawText"></span>
+  <div id="finder" aria-hidden="true">
+    <i class="crop tl"></i><i class="crop tr"></i><i class="crop bl"></i><i class="crop br"></i><i class="cross"></i>
   </div>
-  <div id="hint"></div>
+  <div id="topbar" class="statusbar">
+    <span class="st mono"><span>VIEW <b id="shotCount">0/5</b></span><span id="yawText"></span></span>
+    <button id="btnFlip">自撮りカメラにする</button>
+  </div>
   <div id="bottom">
+    <div id="hint"></div>
     <div id="gauge"><div class="track"></div><div id="needle"></div></div>
   </div>
 </section>
 
 <section id="result" class="screen">
+  <header id="liveBar" class="statusbar">
+    <span class="brand">CUBISM<b>CAMERA</b></span>
+    <span class="ctl">
+      <span id="camState" class="mono"></span>
+      <button id="btnRec" hidden>● 録画</button><button id="btnLive">▶ 動かす</button>
+    </span>
+  </header>
   <div id="outWrap">
-    <canvas id="out" width="1080" height="1440"></canvas>
-    <div id="liveBar"><button id="btnRec" hidden>● 録画</button><button id="btnLive">▶ 動かす</button></div>
-    <div id="liveMsg"></div>
-    <video id="liveVid" playsinline muted autoplay title="タップでカメラ切り替え"></video>
+    <div id="fit">
+      <div id="frame">
+        <canvas id="out" width="1080" height="1440"></canvas>
+        <i class="crop tl"></i><i class="crop tr"></i><i class="crop bl"></i><i class="crop br"></i>
+        <div id="liveMsg" class="mono"></div>
+        <video id="liveVid" playsinline muted autoplay title="タップでカメラ切り替え"></video>
+        <p class="tip">目・口・髪・顔の面をタップすると変わります</p>
+      </div>
+    </div>
   </div>
   <div id="panel">
-    <p class="tip">目・口・髪・顔の面をタップすると変わります</p>
-    <label id="likeRow"><span>ピカソ</span><input id="like" type="range" min="0" max="100" value="60"><span>本人</span></label>
-    <div class="chipRow"><span>構図</span><div id="comps" class="chips"></div></div>
-    <div class="chipRow"><span>配色</span><div id="styles" class="chips"></div></div>
+    <label id="likeRow"><span>ピカソ</span><input id="like" type="range" min="0" max="100" value="60"><span>あなた</span></label>
+    <div class="idxRow"><span>構図</span><div id="comps" class="chips"></div></div>
+    <div class="idxRow"><span>配色</span><div id="styles" class="chips"></div></div>
     <div id="actions">
       <button id="btnRetake">撮り直す</button>
       <button id="btnShuffle">再構成</button>
-      <button id="btnSave" class="primary">保存</button>
+      <button id="btnSave">保存</button>
     </div>
   </div>
 </section>
 
-<div id="busy">組み立て中…</div>
+<div id="busy" role="status" aria-live="polite">
+  <div class="assemble" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <p class="mono">ASSEMBLING<span>組み立て中…</span></p>
+</div>
 
 <script type="module">
 import { FaceLandmarker, FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
@@ -232,6 +359,7 @@ async function startCamera(v = video){
 const gaugeX = yaw => (Math.max(-GAUGE_RANGE, Math.min(GAUGE_RANGE, yaw)) + GAUGE_RANGE) / (2*GAUGE_RANGE) * 100;
 const slotEls = SLOTS.map(y => {
   const d = document.createElement('div'); d.className = 'slot'; d.style.left = gaugeX(y) + '%';
+  d.dataset.a = `${y > 0 ? '+' : y < 0 ? '−' : ''}${Math.abs(y)}°`;
   $('#gauge').appendChild(d); return d;
 });
 function refreshSlots(){
@@ -239,6 +367,7 @@ function refreshSlots(){
     slotEls[i].classList.toggle('done', !!s.cap);
     slotEls[i].style.backgroundImage = s.cap ? `url(${s.cap.thumb})` : '';
   });
+  $('#shotCount').textContent = `${S.slots.filter(s => s.cap).length}/${S.slots.length}`;
 }
 
 /* ---------- 検出ループ ---------- */
@@ -303,10 +432,10 @@ function drawOverlay(lm){
   const sc = Math.max(overlay.width / vw, overlay.height / vh);
   const ox = (overlay.width - vw*sc) / 2, oy = (overlay.height - vh*sc) / 2;
   const P = i => [ox + lm[i].x*vw*sc, oy + lm[i].y*vh*sc];
-  ctx.lineWidth = 2*dpr; ctx.strokeStyle = '#d9a441cc'; ctx.setLineDash([6*dpr, 6*dpr]);
+  ctx.lineWidth = 1.5*dpr; ctx.lineJoin = 'miter'; ctx.strokeStyle = 'rgba(243,239,230,.8)'; ctx.setLineDash([6*dpr, 6*dpr]);
   const loopPath = idx => { ctx.beginPath(); idx.forEach((i,k) => { const [x,y] = P(i); k ? ctx.lineTo(x,y) : ctx.moveTo(x,y); }); ctx.closePath(); ctx.stroke(); };
   loopPath(OVAL);
-  ctx.setLineDash([]);
+  ctx.setLineDash([]); ctx.strokeStyle = '#C85A32';
   [EYE_L, EYE_R, LIPS].forEach(loopPath);
   ctx.beginPath(); NOSE_LINE.forEach((i,k) => { const [x,y] = P(i); k ? ctx.lineTo(x,y) : ctx.moveTo(x,y); }); ctx.stroke();
 }
@@ -1224,7 +1353,7 @@ function drawFigure(L, comp, pal, rr, hits, Lk, A){
   let ctx = L.body;   // 首と服は「体」の層、そこから先は「頭」の層
   const H = (kind, test, i) => hits.push({ kind, test, i, local:true });
   const [fA, fA2, fB, fB2] = P.faceSwap ? [pal.face[2],pal.face[3],pal.face[0],pal.face[1]] : pal.face;
-  P.eye2 = null;
+  P.eye2 = null; P.mouth2 = null;
 
   if(comp === 'split' || comp === 'double'){
     // 首と服
@@ -1381,7 +1510,7 @@ function drawFigure(L, comp, pal, rr, hits, Lk, A){
       ink(ctx, [{ x:er.x - side*ew*.15, y:er.y - er.h*.25 }, { x:er.x - side*ew*.6, y:er.y - er.h*.1 }, { x:er.x - side*ew*.35, y:er.y + er.h*.2 }], false, 4*W, pal.ink, rr(439));
       P.eye2 = PH.eye;   // 横顔の目は drawParts で描く（まばたきさせるため）
       ink(ctx, PH.brow, false, 10*W, pal.ink, rr(440));
-      ink(ctx, PH.mouth, false, 6*W, pal.ink, rr(434));
+      P.mouth2 = { a:PH.mouth[0], b:PH.mouth[1] };   // 横顔の口も drawParts で描く（口の動きに合わせるため）
       ctx.fillStyle = pal.ink;
       ctx.beginPath(); ctx.ellipse(PH.nostril.x, PH.nostril.y, fw*.03*(1 + .9*pz), fw*.016*(1 + .9*pz), -side*.4, 0, Math.PI*2); ctx.fill();
       // メガネをかけていれば、横顔にもつるとレンズを
@@ -1410,6 +1539,18 @@ function drawParts(ctx, pal, rr, H, A, lv){
 
   // 「二つの顔」の横顔の目
   if(P.eye2) profileEye(ctx, P.eye2.x, P.eye2.y, P.eye2.w, side, pal, irisCol, rr(433), lv ? Math.min(lv.open.eyeL, lv.open.eyeR) : 1, gz, W);
+  // 「二つの顔」の横顔の口：今の口の開きに合わせて、あごを落とすように開く
+  if(P.mouth2){
+    const { a, b } = P.mouth2, src = lv?.mouth, len = Math.max(1, dist(a, b));
+    const openR = src ? dist(src[13], src[14]) / Math.max(1, dist(src[61], src[291])) : 0;
+    const amt = Math.max(0, Math.min(1, (openR - .06) / .45));
+    if(amt > .02){
+      const h = len*1.1*amt;
+      const mouth = [b, { x:a.x + side*len*.04, y:a.y - h*.25 }, { x:a.x - side*len*.06, y:a.y + h*.75 }];
+      paint(ctx, mouth, mixHex(pal.lips, '#000000', .45), rr(492), 'plain');
+      ink(ctx, mouth, true, 6*W, pal.ink, rr(434));
+    } else ink(ctx, [a, b], false, 6*W, pal.ink, rr(434));
+  }
 
   // 目：左右で別の視点の写真から取り、形の型も変える。ピカソ寄りでは左右の大きさ・高さ・形をはっきり変える
   for(const g of ['eyeL','eyeR']){
@@ -1837,6 +1978,8 @@ function updateLiveUI(){
   r.classList.toggle('rec', recording);
   r.classList.toggle('ready', !recording && !!S.clip);
   if(!recording) r.textContent = S.clip ? '⤓ 動画を保存' : '● 録画';
+  const st = $('#camState');
+  st.textContent = recording ? 'REC' : '';
   $('.tip').textContent = on ? '顔を動かすと絵も動きます（右下の小窓をタップでカメラ切替）' : '目・口・髪・顔の面をタップすると変わります';
 }
 
@@ -1902,7 +2045,9 @@ $('#btnStart').onclick = async () => {
   } finally { $('#btnStart').disabled = false; }
 };
 $('#btnRetake').onclick = () => { stopRec(true); stopLive(); S.clip = null; updateLiveUI(); beginCapture().catch(e => { console.error(e); setHint('カメラを起動できませんでした'); }); };
-const flipLabel = () => { $('#btnFlip').textContent = S.facing === 'environment' ? '自撮りカメラにする' : '外側カメラにする'; };
+const flipLabel = () => {
+  $('#btnFlip').textContent = S.facing === 'environment' ? '自撮りカメラにする' : '外側カメラにする';
+};
 $('#btnFlip').onclick = async () => {
   S.facing = S.facing === 'environment' ? 'user' : 'environment';
   flipLabel();
